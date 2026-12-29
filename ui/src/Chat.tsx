@@ -215,7 +215,7 @@ export function Chat({ f, me, onInfo }: { f: Friend; me: string; onInfo: () => v
           <Composer key={f.id} f={f} replyToClaude={last && !last.out && last.author === "claude" ? last.id : ""} />
         </>
       ) : (
-        <p className="hint">{f.state === "blocked" ? `You blocked ${f.name}. Paste their link under Add a friend to undo it.` : `Waiting for ${f.name} to accept. You both need GoodChat open.`}</p>
+        <p className="hint">{f.state === "blocked" ? `You blocked ${f.name}. Paste their link under Add a friend to undo it.` : `Waiting for ${f.name} to accept. You both need NotBadChat open.`}</p>
       )}
       {open && (
         <dialog className="lightbox" ref={(d) => { if (d && !d.open) d.showModal(); }} onClose={() => setOpen(null)} onClick={(e) => e.currentTarget.close()} aria-label={open.name}>

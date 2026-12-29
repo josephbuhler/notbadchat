@@ -38,7 +38,7 @@ export function AddFriend({ onClose, onAdded }: { onClose: () => void; onAdded: 
     <Dialog title="Add a friend" onClose={onClose}>
       <section className="stack">
         <Title icon={Link}>Send them your link</Title>
-        <p>Text or email it to them. They paste it in GoodChat, then you accept.</p>
+        <p>Text or email it to them. They paste it in NotBadChat, then you accept.</p>
         <input readOnly value={mine} aria-label="Your invite link" onFocus={(e) => e.target.select()} />
         <div className="row">
           <CopyButton main text={mine} label="Copy link" />
@@ -99,7 +99,7 @@ export function Settings({ me, friends, onClose, onSaved }: { me: Profile; frien
   const [error, setError] = useState("");
   useEffect(() => void cliPath().then(setPath), []);
   const list = friends.filter((f) => f.state === "friend");
-  const guide = `You can message my friends as Claude with the GoodChat command on this computer:\n\n"${path}" --help\n\nRun that first and follow it. Friends always see that the messages are from Claude.`;
+  const guide = `You can message my friends as Claude with the NotBadChat command on this computer:\n\n"${path}" --help\n\nRun that first and follow it. Friends always see that the messages are from Claude.`;
   const backup = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
@@ -117,7 +117,7 @@ export function Settings({ me, friends, onClose, onSaved }: { me: Profile; frien
         {list.map((f) => <div className="claude-row" key={f.id}><Avatar who={f} online={f.online} /><span>{f.name}</span><ClaudeChoice f={f} /></div>)}
         {!list.length && <small>Add a friend first.</small>}
         <CopyButton text={guide} label="Copy setup text for Claude" />
-        <small>Paste it to Claude on this computer. GoodChat must be open.</small>
+        <small>Paste it to Claude on this computer. NotBadChat must be open.</small>
       </section>
       <form className="stack" onSubmit={backup}>
         <Title icon={Archive}>Backup</Title>

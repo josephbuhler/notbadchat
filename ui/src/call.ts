@@ -81,14 +81,14 @@ function lasted(v: CallView) {
 
 async function media(video: boolean) {
   const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
-  if (!navigator.mediaDevices) throw new Error("This computer does not let GoodChat use the microphone");
+  if (!navigator.mediaDevices) throw new Error("This computer does not let NotBadChat use the microphone");
   try {
     return await navigator.mediaDevices.getUserMedia({ audio, video: video && { width: { ideal: 1280 }, height: { ideal: 720 } } });
   } catch (e) {
     const name = (e as DOMException).name;
     // No camera, or another app has it: join with sound only.
     if (video && name !== "NotAllowedError") return media(false);
-    if (name === "NotAllowedError") throw new Error(`Allow ${video ? "the camera and microphone" : "the microphone"} for GoodChat in your computer's privacy settings, then try again`);
+    if (name === "NotAllowedError") throw new Error(`Allow ${video ? "the camera and microphone" : "the microphone"} for NotBadChat in your computer's privacy settings, then try again`);
     if (name === "NotFoundError") throw new Error("No microphone found");
     throw new Error("The microphone could not be started. Another app may be using it");
   }

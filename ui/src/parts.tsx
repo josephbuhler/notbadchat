@@ -16,7 +16,7 @@ export function Avatar({ who, size = 40, online = true }: { who: { id?: string; 
 
 /** Two bubbles touching corner to corner, with nothing in between. */
 export const Mark = () => <span className="mark" aria-hidden><i /><i /></span>;
-export const Brand = () => <h1 className="brand"><Mark />GoodChat</h1>;
+export const Brand = () => <h1 className="brand"><Mark />NotBadChat</h1>;
 
 /** An icon with no word beside it. The word becomes the tooltip and the name read aloud. */
 export function IconButton({ icon: I, label, ...rest }: { icon: LucideIcon; label: string } & React.ButtonHTMLAttributes<HTMLButtonElement>) {

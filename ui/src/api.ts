@@ -71,7 +71,7 @@ async function shrink(bmp: ImageBitmap, max: number, square = false): Promise<Bl
 }
 
 async function decode(f: Blob) {
-  try { return await createImageBitmap(f); } catch { throw new Error("GoodChat can't open that image. Try a PNG or JPEG"); }
+  try { return await createImageBitmap(f); } catch { throw new Error("NotBadChat can't open that image. Try a PNG or JPEG"); }
 }
 
 /** Small images go as they are. Large photos are resized so they send quickly. */
