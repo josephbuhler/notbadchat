@@ -98,7 +98,7 @@ jobs:
         with: { key: "${{ runner.os }}-${{ runner.arch }}" }
       - run: npm ci
       - run: rustc -vV && node scripts/sidecar.mjs --debug
-      - run: npx tauri build --debug --features selftest --bundles nsis
+      - run: npx tauri build --debug --features selftest --config e2e/real/windows.json --bundles nsis
       - name: Install the app
         shell: pwsh
         run: |
@@ -114,7 +114,6 @@ jobs:
         run: |
           $env:SELFTEST_LOG = "$env:RUNNER_TEMP\selftest.log"
           $env:SELFTEST_LINK = (Get-Content link.txt).Trim()
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--use-fake-device-for-media-stream --use-fake-ui-for-media-stream --autoplay-policy=no-user-gesture-required'
           $app = "$env:LOCALAPPDATA\NotBadChat"
           Start-Process "$app\notbadchat-app.exe"
           foreach ($n in 1..450) { if ((Test-Path $env:SELFTEST_LOG) -and (Select-String -Path $env:SELFTEST_LOG -Pattern '^(DONE|FAIL)')) { break }; Start-Sleep 2 }
@@ -126,7 +125,6 @@ jobs:
           Stop-Process -Name notbadchat-app -Force; Start-Sleep 3
           Remove-Item Env:SELFTEST_LINK
           $env:SELFTEST_LOG = "$env:RUNNER_TEMP\restart.log"; $env:SELFTEST_RESTART = '1'
-          Remove-Item Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
           Start-Process "$app\notbadchat-app.exe"
           foreach ($n in 1..45) { if ((Test-Path $env:SELFTEST_LOG) -and (Select-String -Path $env:SELFTEST_LOG -Pattern '^(MICROPHONE|FAIL)')) { break }; Start-Sleep 2 }
           Get-Content $env:SELFTEST_LOG

@@ -28,7 +28,6 @@
   window.RTCPeerConnection = class extends Real { constructor(...a) {
       super(...a);
       pcs.push(this);
-      trace = [];
       this.addEventListener("iceconnectionstatechange", () => mark(`ice ${this.iceConnectionState}`));
       this.addEventListener("connectionstatechange", () => mark(`connection ${this.connectionState}`));
       this.addEventListener("icecandidateerror", (e) => mark(`candidate error ${e.errorCode} ${e.url}`));
@@ -40,6 +39,8 @@
       }, 1000);
     }
   };
+  const gum = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+  navigator.mediaDevices.getUserMedia = (c) => gum(c).then((s) => { mark(`media ${s.getTracks().map((t) => t.label)}`); return s; }, (e) => { mark(`media refused ${e.name}: ${e.message}`); throw e; });
   async function stats() {
     const all = [...(await pcs.at(-1).getStats()).values()];
     const pair = all.find((s) => s.type === "candidate-pair" && s.nominated && s.state === "succeeded");
@@ -85,6 +86,7 @@
     }
     const host = !link, them = host ? "Win" : "Mac";
     await invoke("selftest_mock_devices");
+    await log("MEDIA", await navigator.mediaDevices.getUserMedia({ audio: true, video: true }).then((s) => { const l = s.getTracks().map((t) => t.label); s.getTracks().forEach((t) => t.stop()); return l; }, (e) => `${e.name}: ${e.message}`));
     await until("the first screen", () => document.querySelector('[aria-label="Your name"]'));
     type("Your name", me);
     type("Your email", `${me.toLowerCase()}@example.com`);
@@ -108,6 +110,7 @@
     let failed = 0;
     async function talk(name, kind, caller) {
       await meet(name);
+      trace = [];
       try { await conversation(name, kind, caller); } catch (e) {
         failed++;
         await log("CALLFAIL", { name, why: String(e?.message ?? e).slice(0, 200), notes: (await api("messages", { id: f.id })).filter((m) => m.author === "note").map((m) => m.text), trace, pairs: pcs.at(-1)?.pairs });

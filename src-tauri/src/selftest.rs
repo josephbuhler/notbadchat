@@ -26,7 +26,7 @@ pub fn selftest_log(text: String) {
 }
 
 /// A drawn camera and a beeping microphone, since the test machines have neither. Windows gets its own
-/// from a browser argument that the workflow sets.
+/// from the browser arguments in e2e/real/windows.json.
 #[tauri::command]
 pub fn selftest_mock_devices(_w: WebviewWindow) {
     #[cfg(target_os = "macos")]
