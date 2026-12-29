@@ -12,6 +12,7 @@
     "preview": "node e2e/preview.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/mona-sans": "^6.0.1",
     "@tauri-apps/api": "^2.13.0",
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",

@@ -1,13 +1,15 @@
-import { Check, MessageCircle, Search as SearchIcon, Settings as Gear, UserPlus, X } from "lucide-react";
+import { Check, Search as SearchIcon, Settings as Gear, UserPlus, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { call, errorText, onEvent, type Friend, type Message, type Profile } from "./api";
 import { onSignal } from "./call";
 import { CallScreen } from "./CallScreen";
 import { Chat } from "./Chat";
+import { assignColors, colorOf } from "./color";
 import { AddFriend, FriendInfo, Settings } from "./Dialogs";
-import { Avatar, Fail, IconButton } from "./parts";
+import { Avatar, Brand, Fail, IconButton } from "./parts";
 import { Setup } from "./Setup";
+import "@fontsource-variable/mona-sans/wdth.css";
 import "./styles.css";
 
 function subtitle(f: Friend) {
@@ -34,7 +36,7 @@ function Search({ friends, onOpen }: { friends: Friend[]; onOpen: (id: string) =
       {q.trim() && (
         <div className="hits">
           {hits.map((m) => (
-            <button key={m.peer + m.id} className="person" onClick={() => { onOpen(m.peer); setQ(""); }}>
+            <button key={m.peer + m.id} className="person here" style={colorOf(m.peer)} onClick={() => { onOpen(m.peer); setQ(""); }}>
               <span><b>{name(m.peer)}</b><small>{m.out ? (m.author === "claude" ? "Claude: " : "You: ") : ""}{m.text}</small></span>
             </button>
           ))}
@@ -49,7 +51,7 @@ function Main({ me, reload }: { me: Profile; reload: () => void }) {
   const [friends, setFriends] = useState<Friend[] | null>(null);
   const [current, setCurrent] = useState("");
   const [dialog, setDialog] = useState<"" | "add" | "settings" | "info">("");
-  const load = useCallback(() => call<Friend[]>("friends").then(setFriends, () => {}), []);
+  const load = useCallback(() => call<Friend[]>("friends").then((all) => { assignColors(all.map((f) => f.id)); setFriends(all); }, () => {}), []);
   useEffect(() => {
     void load();
     let t = 0;
@@ -69,11 +71,11 @@ function Main({ me, reload }: { me: Profile; reload: () => void }) {
   return (
     <main className="app">
       <aside>
-        <header className="top"><h1 className="brand"><span><MessageCircle /></span>GoodChat</h1><IconButton icon={Gear} label="Settings" onClick={() => setDialog("settings")} /></header>
+        <header className="top"><Brand /><IconButton icon={Gear} label="Settings" onClick={() => setDialog("settings")} /></header>
         <Search friends={friends} onOpen={setCurrent} />
         <nav aria-label="Friends">
           {requests.map((r) => (
-            <div className="request" key={r.id}>
+            <div className="request" key={r.id} style={colorOf(r.id)}>
               <b>{r.name} wants to be friends</b>
               <small>{r.email}. Accept only if you sent them your link.</small>
               <div className="row">
@@ -83,7 +85,7 @@ function Main({ me, reload }: { me: Profile; reload: () => void }) {
             </div>
           ))}
           {list.map((x) => (
-            <button key={x.id} className="person" aria-current={x.id === f?.id} onClick={() => setCurrent(x.id)}>
+            <button key={x.id} className={x.online ? "person here" : "person"} style={colorOf(x.id)} aria-current={x.id === f?.id} onClick={() => setCurrent(x.id)}>
               <Avatar who={x} online={x.online} />
               <span><b>{x.name}</b><small>{subtitle(x)}</small></span>
               {x.unread > 0 && <em aria-label={`${x.unread} unread`}>{x.unread}</em>}
@@ -94,6 +96,7 @@ function Main({ me, reload }: { me: Profile; reload: () => void }) {
       </aside>
       {f ? <Chat key={f.id} f={f} me={me.name} onInfo={() => setDialog("info")} /> : (
         <section className="chat empty">
+          <div className="pair apart" aria-hidden><Avatar who={me} size={144} /><i /></div>
           <h2>Welcome, {me.name}</h2>
           <p>Send a friend your invite link to start.</p>
           <button className="main" onClick={() => setDialog("add")}><UserPlus />Add a friend</button>
@@ -102,7 +105,7 @@ function Main({ me, reload }: { me: Profile; reload: () => void }) {
       {dialog === "add" && <AddFriend onClose={() => setDialog("")} onAdded={(id) => { setCurrent(id); setDialog(""); }} />}
       {dialog === "settings" && <Settings me={me} friends={friends} onClose={() => setDialog("")} onSaved={reload} />}
       {dialog === "info" && f && <FriendInfo f={f} onClose={() => setDialog("")} onGone={() => setDialog("")} />}
-      <CallScreen friends={friends} />
+      <CallScreen friends={friends} me={me} />
     </main>
   );
 }
@@ -112,7 +115,7 @@ function App() {
   const [error, setError] = useState("");
   const load = useCallback(() => call<{ ready: boolean; me: Profile | null }>("state").then(setState, (e) => setError(errorText(e))), []);
   useEffect(() => void load(), [load]);
-  if (error) return <main className="setup"><div className="card stack"><h1>GoodChat</h1><Fail text={error} /></div></main>;
+  if (error) return <main className="setup"><div className="card stack"><Brand /><Fail text={error} /></div></main>;
   if (!state) return null;
   return state.ready && state.me ? <Main me={state.me} reload={load} /> : <Setup onDone={load} />;
 }

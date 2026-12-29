@@ -111,6 +111,9 @@ try {
   const answer = await Promise.any([a, b].map(async (p) => { await button(p, "Answer").waitFor(); return p; }));
   await button(answer, "Answer").click();
   await Promise.all([a, b].map((p) => p.locator(".caller", { hasText: /\d:\d\d/ }).waitFor()));
+  // The friend's bubble moves with the sound that really arrives.
+  await a.waitForFunction(() => Number(document.querySelector(".voice:last-child")?.style.scale) > 1.01);
+  await a.screenshot({ path: join(shots, "12-voice.png") });
   await button(a, "End").click();
   await a.locator(".call").waitFor({ state: "detached" });
 

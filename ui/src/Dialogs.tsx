@@ -61,8 +61,8 @@ export function AddFriend({ onClose, onAdded }: { onClose: () => void; onAdded: 
 export function FriendInfo({ f, onClose, onGone }: { f: Friend; onClose: () => void; onGone: () => void }) {
   const [sure, setSure] = useState<"" | "remove_friend" | "block_friend">("");
   return (
-    <Dialog title={f.name} onClose={onClose}>
-      <div className="row"><Avatar who={f} size={40} /><span>{f.email || "Waiting for them to accept"}</span></div>
+    <Dialog title={f.name} head={f} onClose={onClose}>
+      <span className="email">{f.email || "Waiting for them to accept"}</span>
       {f.state === "friend" && (
         <section className="stack">
           <Title icon={ClaudeIcon}>Your Claude and {f.name}</Title>
@@ -114,7 +114,7 @@ export function Settings({ me, friends, onClose, onSaved }: { me: Profile; frien
       <section className="stack">
         <Title icon={ClaudeIcon}>Claude</Title>
         <p>Choose who Claude can message. Friends always see it is Claude, not you.</p>
-        {list.map((f) => <div className="claude-row" key={f.id}><span>{f.name}</span><ClaudeChoice f={f} /></div>)}
+        {list.map((f) => <div className="claude-row" key={f.id}><Avatar who={f} online={f.online} /><span>{f.name}</span><ClaudeChoice f={f} /></div>)}
         {!list.length && <small>Add a friend first.</small>}
         <CopyButton text={guide} label="Copy setup text for Claude" />
         <small>Paste it to Claude on this computer. GoodChat must be open.</small>

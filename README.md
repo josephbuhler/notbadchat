@@ -24,6 +24,8 @@ Chat, voice and video straight between friends' computers. Mac and Windows. No s
 | `src-tauri` | The desktop window, tray and notifications |
 | `crates/devhost`, `e2e` | Test only: two real copies in two browsers |
 
+The typeface is [Mona Sans](https://github.com/github/mona-sans), under the SIL Open Font License. It ships inside the app, so nothing is loaded from the web.
+
 ## Work on it
 
 Needs Node 22, Rust, and the [Tauri requirements](https://v2.tauri.app/start/prerequisites/).

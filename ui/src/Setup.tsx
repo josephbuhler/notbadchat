@@ -1,12 +1,13 @@
-import { ArrowLeft, Camera, Check, FileUp, History, MessageCircle, RotateCcw } from "lucide-react";
-import { useState } from "react";
+import { ArrowLeft, Camera, Check, FileUp, History, RotateCcw } from "lucide-react";
+import { useEffect, useState } from "react";
 import { call, errorText, prepareAvatar, toBase64, type Profile } from "./api";
-import { Avatar, Fail } from "./parts";
+import { Avatar, Brand, Fail } from "./parts";
 
-export function ProfileForm({ start, button, onSave }: { start: Profile; button: string; onSave: (p: Profile) => Promise<unknown> }) {
+export function ProfileForm({ start, button, onSave, onEdit }: { onEdit?: (p: Profile) => void; start: Profile; button: string; onSave: (p: Profile) => Promise<unknown> }) {
   const [p, setP] = useState(start);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  useEffect(() => onEdit?.(p), [p]);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -35,6 +36,7 @@ export function ProfileForm({ start, button, onSave }: { start: Profile; button:
 }
 
 export function Setup({ onDone }: { onDone: () => void }) {
+  const [me, setMe] = useState<Profile>({ name: "", email: "", avatar: "" });
   const [restoring, setRestoring] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [pass, setPass] = useState("");
@@ -50,8 +52,9 @@ export function Setup({ onDone }: { onDone: () => void }) {
   };
   return (
     <main className="setup">
+      <div className="poster"><div className="pair" aria-hidden><Avatar who={me} size={0} /><i /></div></div>
       <div className="card stack">
-        <h1 className="brand"><span><MessageCircle /></span>GoodChat</h1>
+        <Brand />
         {restoring ? (
           <form className="stack" onSubmit={restore}>
             <p>Bring back your friends and history. Use one computer at a time for the same account.</p>
@@ -64,7 +67,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
         ) : (
           <>
             <p>No password, no account. Everything stays on this computer.</p>
-            <ProfileForm start={{ name: "", email: "", avatar: "" }} button="Start chatting" onSave={async (p) => { await call("setup", p); onDone(); }} />
+            <ProfileForm start={me} onEdit={setMe} button="Start chatting" onSave={async (p) => { await call("setup", p); onDone(); }} />
             <button onClick={() => setRestoring(true)}><History />Restore from a backup</button>
           </>
         )}

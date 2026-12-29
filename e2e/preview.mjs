@@ -44,7 +44,7 @@ const browsers = await Promise.all(cams.map(launch));
 const errors = [];
 let n = 0;
 const shot = async (p, name) => {
-  await p.waitForTimeout(250);
+  await p.waitForTimeout(600);
   await p.screenshot({ path: join(out, `${String(++n).padStart(2, "0")}-${name}.png`) });
 };
 async function page(b, h, colorScheme = "light") {

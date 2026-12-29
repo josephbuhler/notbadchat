@@ -1,10 +1,14 @@
 import { Check, CheckCheck, ChevronUp, Clock, CornerUpLeft, ImagePlus, Phone, SendHorizontal, Trash2, User, Video, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { call, errorText, onEvent, prepareImage, type Draft, type Friend, type Message } from "./api";
+import { call, errorText, onEvent, prepareImage, type Draft, type Friend, type ImageInfo, type Message } from "./api";
 import { startCall, useCall } from "./call";
+import { colorOf } from "./color";
 import { Avatar, ClaudeIcon, Fail, IconButton } from "./parts";
 
 const cache = new Map<string, string>();
+
+// The space is held before the image loads, so the chat never jumps.
+const pictureWidth = ({ w, h }: ImageInfo) => Math.max(160, Math.min(360, w || 360, (320 * (w || 1)) / (h || 1)));
 
 function Picture({ m, onOpen }: { m: Message; onOpen: (url: string, name: string) => void }) {
   const key = `${m.peer}/${m.id}`;
@@ -24,10 +28,8 @@ function Picture({ m, onOpen }: { m: Message; onOpen: (url: string, name: string
     return () => { live = false; };
   }, [key]);
   const { w, h, name } = m.image!;
-  // The space is held before the image loads, so the chat never jumps.
-  const width = Math.max(80, Math.min(320, w || 320, (280 * (w || 1)) / (h || 1)));
   return (
-    <button className="picture" style={{ width, aspectRatio: `${w || 1} / ${h || 1}` }} onClick={() => url && onOpen(url, name)} aria-label={`Open ${name}`}>
+    <button className="picture" style={{ aspectRatio: `${w || 1} / ${h || 1}` }} onClick={() => url && onOpen(url, name)} aria-label={`Open ${name}`}>
       {url ? <img src={url} alt={name} /> : gone ? "Image not available" : ""}
     </button>
   );
@@ -35,30 +37,43 @@ function Picture({ m, onOpen }: { m: Message; onOpen: (url: string, name: string
 
 const time = (ts: number) => new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 const day = (ts: number) => new Date(ts).toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
+const dayName = (ts: number) => {
+  const d = new Date();
+  if (day(ts) === day(+d)) return "Today";
+  d.setDate(d.getDate() - 1);
+  return day(ts) === day(+d) ? "Yesterday" : day(ts);
+};
+/** Messages close together from the same sender read as one group, with one time under the last. */
+const together = (a?: Message, b?: Message) =>
+  !!a && !!b && a.author !== "note" && a.author === b.author && a.out === b.out && a.state === b.state && a.to_claude === b.to_claude
+  && b.ts - a.ts < 180_000 && day(a.ts) === day(b.ts);
 
-function Item({ m, f, me, prev, onOpen }: { m: Message; f: Friend; me: string; prev?: Message; onOpen: (u: string, n: string) => void }) {
+function Item({ m, f, me, prev, next, onOpen }: { m: Message; f: Friend; me: string; prev?: Message; next?: Message; onOpen: (u: string, n: string) => void }) {
   const [error, setError] = useState("");
+  const first = !together(prev, m), last = !together(m, next);
   const newDay = !prev || day(prev.ts) !== day(m.ts);
   const act = (cmd: string) => call(cmd, { id: m.peer, msg: m.id }).catch((e) => setError(errorText(e)));
   const Mark = m.state === "waiting" ? Clock : CheckCheck;
   const status = m.state === "waiting" ? (f.online ? "Sending" : `Waiting for ${f.name}`) : m.state === "delivered" ? "Delivered" : "";
   return (
     <>
-      {newDay && <div className="day">{day(m.ts)}</div>}
+      {newDay && <div className="day">{dayName(m.ts)}</div>}
       {m.author === "note" ? (
         <div className="day">{m.text} · {time(m.ts)}</div>
       ) : (
-        <div className={`msg ${m.out ? "out" : "in"} by-${m.author}`}>
-          {m.author === "claude" && <strong><ClaudeIcon />Claude · for {m.out ? me : f.name}</strong>}
-          {m.to_claude && <strong><CornerUpLeft />To Claude</strong>}
-          {m.image && <Picture m={m} onOpen={onOpen} />}
-          {m.text && <div className="bubble">{m.text}</div>}
+        <div className={`msg ${m.out ? "out" : "in"} by-${m.author} ${first ? "first" : ""} ${last ? "last" : ""}`}>
+          {first && m.author === "claude" && <strong><ClaudeIcon />Claude · for {m.out ? me : f.name}</strong>}
+          {first && m.to_claude && <strong><CornerUpLeft />To Claude</strong>}
+          <div className="bubble" style={m.image ? { width: pictureWidth(m.image) } : undefined}>
+            {m.image && <Picture m={m} onOpen={onOpen} />}
+            {m.text && <span>{m.text}</span>}
+          </div>
           {m.state === "approval" ? (
             <div className="row">
               <button className="main" onClick={() => void act("approve")}><Check />Send it</button>
               <button onClick={() => void act("discard")}><Trash2 />Discard</button>
             </div>
-          ) : (
+          ) : last && (
             <small className="stamp">{time(m.ts)}{status && <> · {status}<Mark /></>}</small>
           )}
           <Fail text={error} />
@@ -177,10 +192,10 @@ export function Chat({ f, me, onInfo }: { f: Friend; me: string; onInfo: () => v
   const last = list?.filter((m) => m.author !== "note").at(-1);
   const canCall = f.online && f.state === "friend" && !inCall;
   return (
-    <section className="chat">
-      <header className="top">
+    <section className="chat" style={colorOf(f.id)}>
+      <header className={f.online ? "top here" : "top"}>
         <button className="who" onClick={onInfo} aria-label={`About ${f.name}`}>
-          <Avatar who={f} />
+          <Avatar who={f} size={48} online={f.online} />
           <span>
             <b>{f.name}</b>
             <small className="status"><i className={f.online ? "dot on" : "dot"} />{f.online ? (f.direct === false ? "Online · through a relay" : f.direct ? "Online · direct connection" : "Online") : "Offline"}</small>
@@ -193,8 +208,8 @@ export function Chat({ f, me, onInfo }: { f: Friend; me: string; onInfo: () => v
         <>
           <div className="messages" ref={box} onScroll={(e) => { const b = e.currentTarget; stick.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80; }}>
             {list && list.length >= count && <button className="earlier" onClick={() => { oldHeight.current = box.current!.scrollHeight; setCount(count + 100); }}><ChevronUp />Show earlier messages</button>}
-            {list?.length === 0 && <p className="hint">Say hello to {f.name}.</p>}
-            {list?.map((m, i) => <Item key={m.id} m={m} f={f} me={me} prev={list[i - 1]} onOpen={(url, name) => setOpen({ url, name })} />)}
+            {list?.length === 0 && <p className="hint big">Say hello to {f.name}.</p>}
+            {list?.map((m, i) => <Item key={m.id} m={m} f={f} me={me} prev={list[i - 1]} next={list[i + 1]} onOpen={(url, name) => setOpen({ url, name })} />)}
             <Fail text={error} />
           </div>
           <Composer key={f.id} f={f} replyToClaude={last && !last.out && last.author === "claude" ? last.id : ""} />
