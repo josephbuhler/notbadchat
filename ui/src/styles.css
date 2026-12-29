@@ -1,5 +1,5 @@
 /* The UI rules
-   1. Color is a person. Every friend has their own. You are ink. Claude is orange. The app itself has none, only a pink icon and first screen.
+   1. Color is a person. Every friend has their own. You are ink. AIs are earthy, and Claude is orange. The app itself has none, only a pink icon and first screen.
    2. Filled means online. Hollow means offline. A word always says it too.
    3. A round shape with one square corner is a person or something they said. Theirs is square at the top left, yours at the bottom right, so the two meet corner to corner.
    4. Every button and text box is --h tall with round ends. The main action is solid ink. Red ends or deletes.
@@ -13,7 +13,7 @@
   --ink: #111111; --on-ink: #ffffff; --quiet: #5e5e5e; --fill: #e9e9e9;
   --red: #c4232b; --red-fill: #d42e36;
   /* Text on any person's color, in light and dark. */
-  --black: #111111; --claude: #ff7d45; --them: var(--fill);
+  --black: #111111; --ai: #ff7d45; --them: var(--fill);
   --theirs: 0 50% 50% 50%; --mine: 50% 50% 0 50%;
 }
 @media (prefers-color-scheme: dark) {
@@ -165,7 +165,7 @@ nav { flex: 1; overflow-y: auto; margin: 8px -8px; padding-bottom: 8px; display:
 .in.first .bubble { border-top-left-radius: 0; }
 .out.last .bubble { border-bottom-right-radius: 0; }
 .out .bubble { background: var(--ink); color: var(--on-ink); }
-.by-claude .bubble { background: var(--claude); color: var(--black); }
+.by-ai .bubble { background: var(--ai); color: var(--black); }
 .picture { display: block; width: 100%; height: auto; min-height: 0; padding: 0; border: 0; border-radius: 0; overflow: hidden; background: var(--fill); }
 .picture:active:not(:disabled) { transform: none; }
 .picture:focus-visible { outline-offset: -4px; }
@@ -176,7 +176,7 @@ nav { flex: 1; overflow-y: auto; margin: 8px -8px; padding-bottom: 8px; display:
 .preview, .chip { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .preview .grow { white-space: nowrap; }
 .preview img { height: 72px; max-width: 128px; object-fit: cover; border-radius: 20px 20px 0 20px; }
-.chip { justify-content: space-between; background: var(--claude); color: var(--black); border-radius: 0 20px 20px 20px; padding-left: 16px; font-weight: 600; }
+.chip { justify-content: space-between; background: var(--ai); color: var(--black); border-radius: 0 20px 20px 20px; padding-left: 16px; font-weight: 600; }
 .chip span { min-width: 0; overflow: hidden; }
 .chip button { border-color: transparent; }
 .chip button:hover:not(:disabled) { background: rgb(0 0 0 / 0.1); }
@@ -200,10 +200,15 @@ dialog::backdrop { background: rgb(0 0 0 / 0.6); }
 .segment svg.lucide { width: 15px; height: 15px; }
 .segment button:first-child { border-radius: 20px 0 0 20px; margin-left: 0; }
 .segment button:last-child { border-radius: 0 20px 20px 0; }
-.segment [aria-checked="true"], .segment [aria-checked="true"]:hover:not(:disabled) { background: var(--claude); border-color: var(--claude); color: var(--black); z-index: 1; }
+.segment [aria-checked="true"], .segment [aria-checked="true"]:hover:not(:disabled) { background: var(--ai); border-color: var(--ai); color: var(--black); z-index: 1; }
 .segment [aria-checked="true"]:first-child, .segment [aria-checked="true"]:first-child:hover:not(:disabled) { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
-.claude-row { display: flex; align-items: center; gap: 8px; }
-.claude-row > span:not(.avatar) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.ai-row { display: flex; align-items: center; gap: 8px; }
+.ai-row > span:not(.avatar) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.ais { display: flex; flex-wrap: wrap; gap: 8px; }
+.ais [aria-pressed="true"], .ais [aria-pressed="true"]:hover:not(:disabled) { background: var(--ai); border-color: var(--ai); color: var(--black); }
+.ais button:last-child[aria-pressed="true"], .ais button:last-child[aria-pressed="true"]:hover:not(:disabled) { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
+.ai-access { margin-bottom: 8px; }
+.stack > small + h3 { margin-top: 16px; }
 .lightbox, .lightbox[open] { background: none; max-width: 100vw; max-height: 100vh; border-radius: 0; }
 .lightbox::backdrop { background: rgb(0 0 0 / 0.88); }
 .lightbox img { display: block; max-width: calc(100vw - 48px); max-height: calc(100vh - 104px); border-radius: 20px; margin-bottom: 16px; }

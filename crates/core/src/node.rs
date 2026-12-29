@@ -2,7 +2,7 @@
 use crate::{
     crypto,
     net::{self, ALPN, MAX_IMAGE, MAX_TEXT, Peer, Wire, WireMsg},
-    store::{Author, Body, ClaudeAccess, Friend, FriendState, ImageInfo, Message, MsgState, Profile, Store},
+    store::{Ai, AiLabel, AiSend, Author, Body, Friend, FriendState, ImageInfo, Message, MsgState, Profile, Store},
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::{Engine, engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD as B64URL}};
@@ -86,6 +86,27 @@ pub fn clean(s: &str) -> String {
     s.replace(bad, " ")
 }
 
+pub fn check_ai_name(name: &str) -> Result<String> {
+    let name = clean(name).trim().to_string();
+    ensure!(!name.is_empty() && name.chars().count() <= 24, "Give the AI a name of up to 24 letters");
+    Ok(name)
+}
+
+const MAX_AIS: usize = 8;
+/// How many colors the window has for AIs, Claude's included.
+const AI_COLORS: u8 = 5;
+
+fn new_ai(name: String, others: &[Ai]) -> Ai {
+    let color = if name.eq_ignore_ascii_case("claude") {
+        0
+    } else {
+        (1..AI_COLORS).min_by_key(|c| others.iter().filter(|a| a.label.color == *c).count()).unwrap_or(1)
+    };
+    // Hex, so the key is safe in any shell.
+    let key = crypto::random::<16>().iter().map(|b| format!("{b:02x}")).collect();
+    Ai { label: AiLabel { id: B64URL.encode(crypto::random::<9>()), name, color }, key }
+}
+
 fn check_profile(p: &Profile) -> Result<Profile> {
     let p = Profile { name: clean(&p.name).trim().into(), email: clean(&p.email).trim().into(), avatar: p.avatar.clone() };
     ensure!(!p.name.is_empty() && p.name.chars().count() <= 60, "Enter a name of up to 60 letters");
@@ -118,6 +139,16 @@ impl Inner {
     fn me(&self) -> Result<Profile> {
         self.store().get("profile")?.context("Set up NotBadChat first")
     }
+    /// The person's AIs. Everyone starts with Claude, which can do nothing until it is switched on.
+    pub fn ais(&self) -> Result<Vec<Ai>> {
+        let s = self.store();
+        if let Some(v) = s.get("ais")? {
+            return Ok(v);
+        }
+        let v = vec![new_ai("Claude".into(), &[])];
+        s.set("ais", &v)?;
+        Ok(v)
+    }
     fn peer(&self, id: &str) -> Option<Peer> {
         lock(&self.peers).get(id).and_then(|v| v.last().cloned())
     }
@@ -147,14 +178,14 @@ impl Inner {
             addr,
             accepted: f.state == FriendState::Friend,
             token: f.token,
-            mute_claude: f.mute_claude,
+            mute_ai: f.mute_ai,
         })
     }
 
     #[allow(clippy::too_many_arguments)]
     pub fn on_hello(
         self: &Arc<Self>, id: &str, peer: &Peer, profile: Profile, addr: Option<Value>, accepted: bool,
-        token: String, mute_claude: bool,
+        token: String, mute_ai: bool,
     ) -> Result<()> {
         let invite: Option<String> = self.store().get("invite")?;
         let holds_invite = !token.is_empty() && invite.as_deref() == Some(token.as_str());
@@ -183,7 +214,7 @@ impl Inner {
             None => bail!("not invited"),
         };
         f.profile = profile;
-        f.claude_muted_by_them = mute_claude;
+        f.ai_muted_by_them = mute_ai;
         // Only keep an address that belongs to this very friend.
         if let Some(a) = addr
             && serde_json::from_value::<EndpointAddr>(a.clone()).is_ok_and(|e| e.id == peer.conn.remote_id())
@@ -252,7 +283,7 @@ impl Inner {
         if !self.is_friend(id) {
             return;
         }
-        let Ok(waiting) = self.store().waiting(id) else { return };
+        let Ok(waiting) = self.store().in_state(id, MsgState::Waiting) else { return };
         for m in waiting {
             {
                 let mut s = lock(&self.sending);
@@ -267,9 +298,9 @@ impl Inner {
             let w = WireMsg {
                 id: m.id.clone(),
                 ts: m.ts,
-                claude: m.body.author == Author::Claude,
+                ai: m.body.ai,
                 text: m.body.text,
-                to_claude: m.body.to_claude,
+                to_ai: m.body.to_ai.map(|a| a.id),
                 image: m.body.image,
             };
             if w.image.is_none() {
@@ -352,12 +383,11 @@ impl Inner {
         let last = s.messages(&f.id, i64::MAX, 1)?.pop();
         Ok(json!({
             "id": f.id, "state": f.state, "name": f.profile.name, "email": f.profile.email,
-            "avatar": f.profile.avatar, "claude": f.claude, "claude_read": f.claude_read,
-            "mute_claude": f.mute_claude, "claude_muted_by_them": f.claude_muted_by_them,
+            "avatar": f.profile.avatar, "ais": f.ais, "mute_ai": f.mute_ai, "ai_muted_by_them": f.ai_muted_by_them,
             "online": peer.is_some(), "direct": peer.and_then(|p| p.direct()),
             "unread": s.count(&f.id, MsgState::Unread)?,
             "waiting": s.count(&f.id, MsgState::Waiting)?,
-            "approval": s.count(&f.id, MsgState::Approval)?,
+            "approval": s.in_state(&f.id, MsgState::Approval)?.into_iter().find_map(|m| m.body.ai).map(|a| a.name),
             "last": last,
         }))
     }
@@ -632,17 +662,48 @@ impl Node {
             }
             "set_friend" => {
                 let mut f = i.need(&id()?)?;
-                if a.get("claude").is_some() {
-                    f.claude = arg(&a, "claude")?;
+                if a.get("ai").is_some() {
+                    let ai: String = arg(&a, "ai")?;
+                    ensure!(i.ais()?.iter().any(|x| x.label.id == ai), "That AI was removed");
+                    let access = f.ais.entry(ai).or_default();
+                    if a.get("send").is_some() {
+                        access.send = arg(&a, "send")?;
+                    }
+                    if a.get("read").is_some() {
+                        access.read = arg(&a, "read")?;
+                    }
                 }
-                if a.get("claude_read").is_some() {
-                    f.claude_read = arg(&a, "claude_read")?;
-                }
-                if a.get("mute_claude").is_some() {
-                    f.mute_claude = arg(&a, "mute_claude")?;
+                if a.get("mute_ai").is_some() {
+                    f.mute_ai = arg(&a, "mute_ai")?;
                 }
                 i.store().save_friend(&f)?;
                 i.broadcast_hello(Some(&f.id));
+                i.emit(json!({"type": "friends"}));
+                Value::Null
+            }
+            "ais" => json!(i.ais()?),
+            "add_ai" => {
+                let name = check_ai_name(&arg::<String>(&a, "name")?)?;
+                let mut v = i.ais()?;
+                ensure!(v.len() < MAX_AIS, "You can add up to {MAX_AIS} AIs");
+                ensure!(v.iter().all(|x| x.label.name.to_lowercase() != name.to_lowercase()), "You already added {name}");
+                let ai = new_ai(name, &v);
+                v.push(ai.clone());
+                i.store().set("ais", &v)?;
+                json!(ai)
+            }
+            "remove_ai" => {
+                let id = id()?;
+                let mut v = i.ais()?;
+                v.retain(|x| x.label.id != id);
+                let s = i.store();
+                s.set("ais", &v)?;
+                for mut f in s.friends()? {
+                    if f.ais.remove(&id).is_some() {
+                        s.save_friend(&f)?;
+                    }
+                }
+                drop(s);
                 i.emit(json!({"type": "friends"}));
                 Value::Null
             }
@@ -665,11 +726,17 @@ impl Node {
                     image = Some(serde_json::from_value::<ImageInfo>(im.clone())?);
                     bytes = Some(B64.decode(arg::<String>(im, "data")?)?);
                 }
+                // An answer to a friend's AI names the message it answers, and that message says which AI.
+                let to_ai = match a["reply_to"].as_str() {
+                    Some(m) => i.store().message(&f.id, m)?.filter(|m| !m.out).and_then(|m| m.body.ai),
+                    None => None,
+                };
                 let body = Body {
                     author: Author::Person,
                     text: a["text"].as_str().unwrap_or("").into(),
                     image,
-                    to_claude: a["to_claude"] == true,
+                    to_ai,
+                    ai: None,
                 };
                 json!(i.queue(&f.id, body, bytes, MsgState::Waiting)?)
             }
@@ -727,14 +794,17 @@ impl Node {
         })
     }
 
-    // What Claude can reach through the command line. Kept apart from `handle` on purpose.
+    // What an AI can reach through the command line. Kept apart from `handle` on purpose.
 
-    fn claude_friends(&self) -> Result<Vec<Friend>> {
-        let v = self.0.store().friends()?;
-        Ok(v.into_iter().filter(|f| f.state == FriendState::Friend && f.claude != ClaudeAccess::Off).collect())
+    /// The key alone says which AI is asking.
+    fn ai_by_key(&self, key: &str) -> Result<AiLabel> {
+        ensure!(self.ready(), "NotBadChat is not set up yet. Open the app first");
+        ensure!(!key.is_empty(), "Add your key: notbadchat --key <key> ... It is in the setup text the person copies from NotBadChat, under Settings");
+        let ai = self.0.ais()?.into_iter().find(|a| a.key == key).map(|a| a.label);
+        ai.context("That key does not work. Ask the person for new setup text from NotBadChat, under Settings")
     }
 
-    fn claude_friend(&self, who: &str) -> Result<Friend> {
+    fn ai_friend(&self, ai: &AiLabel, who: &str) -> Result<Friend> {
         let w = who.trim().to_lowercase();
         // Look at every friend, not only those switched on: friends choose their own name and email, so
         // one must not be able to catch messages meant for another by using theirs.
@@ -749,23 +819,26 @@ impl Node {
             None => all.into_iter().filter(named).collect(),
         };
         ensure!(found.len() < 2, "More than one friend matches \"{who}\". Use their email, or their id from: notbadchat friends --json");
-        if let Some(f) = found.pop().filter(|f| f.claude != ClaudeAccess::Off) {
+        if let Some(f) = found.pop().filter(|f| f.access(ai).send != AiSend::Off) {
             return Ok(f);
         }
-        bail!("Claude is not switched on for anyone called \"{who}\". The person can switch it on in NotBadChat, under Settings")
+        bail!("{} is not switched on for anyone called \"{who}\". The person can switch it on in NotBadChat, under Settings", ai.name)
     }
 
-    fn claude_view(f: &Friend, m: &Message) -> Option<Value> {
-        let by_claude = m.out && m.body.author == Author::Claude;
-        let visible = by_claude || (!m.out && m.body.to_claude) || (f.claude_read && m.body.author != Author::Note);
+    fn ai_view(ai: &AiLabel, f: &Friend, m: &Message) -> Option<Value> {
+        let is_me = |l: &Option<AiLabel>| l.as_ref().is_some_and(|l| l.id == ai.id);
+        let (mine, for_me) = (m.out && is_me(&m.body.ai), !m.out && is_me(&m.body.to_ai));
+        let visible = mine || for_me || (f.access(ai).read && m.body.author != Author::Note);
+        let author = m.body.ai.as_ref().map(|a| &a.name);
         visible.then(|| {
             json!({
                 "id": m.id, "time_ms": m.ts, "friend": f.profile.name,
-                "from": match (m.out, m.body.author) {
-                    (true, Author::Claude) => "you (Claude)".to_string(),
-                    (true, _) => "the person you work for".to_string(),
-                    (false, Author::Claude) => format!("{}'s Claude", f.profile.name),
-                    (false, _) => f.profile.name.clone(),
+                "from": match (m.out, author) {
+                    _ if mine => format!("you ({})", ai.name),
+                    (true, Some(name)) => format!("{name}, another AI of the person you work for"),
+                    (true, None) => "the person you work for".to_string(),
+                    (false, Some(name)) => format!("{}'s AI, {name}", f.profile.name),
+                    (false, None) => f.profile.name.clone(),
                 },
                 "written_by_friend": !m.out,
                 "text": m.body.text, "image": m.body.image.as_ref().map(|i| &i.name),
@@ -774,48 +847,52 @@ impl Node {
         })
     }
 
-    pub(crate) fn claude_event(&self, ev: &Value) -> Option<Value> {
-        let id = ev["incoming"]["id"].as_str()?;
-        let f = self.0.friend(ev["peer"].as_str()?).ok()??;
-        if f.state != FriendState::Friend || f.claude == ClaudeAccess::Off {
-            return None;
-        }
-        let m = self.0.store().message(&f.id, id).ok()??;
-        Self::claude_view(&f, &m)
+    /// Checks the key and the access again for every event, so switching an AI off works at once.
+    pub(crate) fn ai_event(&self, key: &str, ev: &Value) -> Result<Option<Value>> {
+        let ai = self.ai_by_key(key)?;
+        let (Some(id), Some(peer)) = (ev["incoming"]["id"].as_str(), ev["peer"].as_str()) else { return Ok(None) };
+        let Some(f) = self.0.friend(peer)?.filter(|f| f.state == FriendState::Friend && f.access(&ai).send != AiSend::Off) else {
+            return Ok(None);
+        };
+        let m = self.0.store().message(&f.id, id)?;
+        Ok(m.and_then(|m| Self::ai_view(&ai, &f, &m)))
     }
 
-    pub(crate) fn claude(&self, cmd: &str, a: &Value) -> Result<Value> {
-        ensure!(self.ready(), "NotBadChat is not set up yet. Open the app first");
+    pub(crate) fn ai_command(&self, key: &str, cmd: &str, a: &Value) -> Result<Value> {
+        let ai = self.ai_by_key(key)?;
         let i = &self.0;
         Ok(match cmd {
-            "friends" => Value::Array(
-                self.claude_friends()?
+            "friends" => {
+                let mut v = i.store().friends()?;
+                v.retain(|f| f.state == FriendState::Friend && f.access(&ai).send != AiSend::Off);
+                let list: Vec<Value> = v
                     .iter()
                     .map(|f| {
                         json!({
                             "id": f.id, "name": f.profile.name, "email": f.profile.email, "online": i.peer(&f.id).is_some(),
-                            "sending": if f.claude == ClaudeAccess::Ask { "needs approval" } else { "allowed" },
-                            "can_read": if f.claude_read { "whole chat" } else { "only messages to and from Claude" },
+                            "sending": if f.access(&ai).send == AiSend::Ask { "needs approval" } else { "allowed" },
+                            "can_read": if f.access(&ai).read { "whole chat" } else { "only messages to and from you" },
                         })
                     })
-                    .collect(),
-            ),
+                    .collect();
+                json!({"you": ai.name, "friends": list})
+            }
             "send" => {
-                let f = self.claude_friend(&arg::<String>(a, "to")?)?;
-                ensure!(!f.claude_muted_by_them, "{} has muted Claude", f.profile.name);
-                let ask = f.claude == ClaudeAccess::Ask;
-                let body = Body { author: Author::Claude, text: arg(a, "text")?, ..Default::default() };
+                let f = self.ai_friend(&ai, &arg::<String>(a, "to")?)?;
+                ensure!(!f.ai_muted_by_them, "{} has muted messages from AIs", f.profile.name);
+                let ask = f.access(&ai).send == AiSend::Ask;
+                let body = Body { author: Author::Ai, ai: Some(ai.clone()), text: arg(a, "text")?, ..Default::default() };
                 let m = i.queue(&f.id, body, None, if ask { MsgState::Approval } else { MsgState::Waiting })?;
                 if ask {
-                    i.emit(json!({"type": "approval", "peer": f.id, "from": f.profile.name}));
+                    i.emit(json!({"type": "approval", "peer": f.id, "from": f.profile.name, "ai": ai.name}));
                 }
                 json!({"id": m.id, "to": f.profile.name, "status": m.state, "online": i.peer(&f.id).is_some()})
             }
             "read" => {
-                let f = self.claude_friend(&arg::<String>(a, "from")?)?;
+                let f = self.ai_friend(&ai, &arg::<String>(a, "from")?)?;
                 let last = a["last"].as_u64().unwrap_or(20).clamp(1, 500) as usize;
                 let all = i.store().messages(&f.id, i64::MAX, 5000)?;
-                let v: Vec<Value> = all.iter().filter_map(|m| Self::claude_view(&f, m)).collect();
+                let v: Vec<Value> = all.iter().filter_map(|m| Self::ai_view(&ai, &f, m)).collect();
                 Value::Array(v[v.len().saturating_sub(last)..].to_vec())
             }
             _ => bail!("Unknown command {cmd}"),

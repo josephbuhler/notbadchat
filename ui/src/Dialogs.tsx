@@ -1,7 +1,8 @@
-import { Archive, Ban, Check, Copy, Download, Link, Plus, RefreshCw, User, UserMinus, X } from "lucide-react";
+import { Archive, Ban, Check, Copy, Download, Link, Plus, RefreshCw, Trash2, User, UserMinus, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { call, cliPath, errorText, type Friend, type Profile } from "./api";
-import { Avatar, ClaudeChoice, ClaudeIcon, Dialog, Fail, Title } from "./parts";
+import { call, cliPath, errorText, type Ai, type Friend, type Profile } from "./api";
+import { aiColor } from "./color";
+import { Avatar, AiChoice, AiIcon, Dialog, Fail, Title } from "./parts";
 import { ProfileForm } from "./Setup";
 
 async function copy(text: string) {
@@ -58,18 +59,94 @@ export function AddFriend({ onClose, onAdded }: { onClose: () => void; onAdded: 
   );
 }
 
+function useAis() {
+  const [ais, setAis] = useState<Ai[]>([]);
+  const load = () => call<Ai[]>("ais").then(setAis, () => {});
+  useEffect(() => void load(), []);
+  return [ais, load] as const;
+}
+
+/** One AI at a time, so the list of friends stays short. */
+function AiSettings({ friends }: { friends: Friend[] }) {
+  const [path, setPath] = useState("notbadchat");
+  const [ais, load] = useAis();
+  const [current, setCurrent] = useState("");
+  const [name, setName] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [sure, setSure] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => void cliPath().then(setPath), []);
+  const ai = ais.find((x) => x.id === current) ?? ais[0];
+  const open = (id: string) => { setCurrent(id); setAdding(false); setSure(false); setError(""); };
+  const add = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const made = await call<Ai>("add_ai", { name });
+      await load();
+      open(made.id);
+      setName("");
+    } catch (e) { setError(errorText(e)); }
+  };
+  const guide = (ai: Ai) => `You can message my friends as ${ai.name} with the NotBadChat command on this computer:\n\n"${path}" --key ${ai.key} --help\n\nRun that first and follow it. Use the key in every command. It tells the app that you are ${ai.name}, so do not share it. Friends always see that the messages are from ${ai.name}.`;
+  return (
+    <section className="stack">
+      <Title icon={AiIcon}>Your AIs</Title>
+      <p>Let Claude, Codex or any other AI message friends you choose. Friends always see which AI it is.</p>
+      <div className="ais">
+        {ais.map((x) => <button key={x.id} style={aiColor(x)} aria-pressed={!adding && x.id === ai?.id} onClick={() => open(x.id)}><AiIcon />{x.name}</button>)}
+        <button aria-pressed={adding} onClick={() => { setAdding(true); setError(""); }}><Plus />Add an AI</button>
+      </div>
+      {adding || !ai ? (
+        <form className="row" onSubmit={add}>
+          <input className="grow" autoFocus={adding} aria-label="Name of the AI" placeholder="Its name, such as Codex" maxLength={24} value={name} onChange={(e) => setName(e.target.value)} />
+          <button className="main" disabled={!name.trim()}><Plus />Add</button>
+        </form>
+      ) : (
+        <>
+          {friends.map((f) => <div className="ai-row" key={f.id}><Avatar who={f} online={f.online} /><span>{f.name}</span><AiChoice ai={ai} f={f} /></div>)}
+          {!friends.length && <small>Add a friend first, then choose if {ai.name} can message them.</small>}
+          {sure ? (
+            <>
+              <p>Remove {ai.name}? Its key stops working. Messages it already sent stay.</p>
+              <div className="row">
+                <button className="danger" onClick={() => void call("remove_ai", { id: ai.id }).then(load).then(() => open(""))}><Trash2 />Remove {ai.name}</button>
+                <button onClick={() => setSure(false)}><X />Cancel</button>
+              </div>
+            </>
+          ) : (
+            <div className="row">
+              <CopyButton key={ai.id} text={guide(ai)} label={`Copy setup text for ${ai.name}`} />
+              <button onClick={() => setSure(true)}><Trash2 />Remove</button>
+            </div>
+          )}
+          <small>Paste the setup text to {ai.name} on this computer. It holds {ai.name}'s own key, so give it to no other AI. NotBadChat must be open.</small>
+        </>
+      )}
+      <Fail text={error} />
+    </section>
+  );
+}
+
 export function FriendInfo({ f, onClose, onGone }: { f: Friend; onClose: () => void; onGone: () => void }) {
+  const [ais] = useAis();
   const [sure, setSure] = useState<"" | "remove_friend" | "block_friend">("");
   return (
     <Dialog title={f.name} head={f} onClose={onClose}>
       <span className="email">{f.email || "Waiting for them to accept"}</span>
       {f.state === "friend" && (
         <section className="stack">
-          <Title icon={ClaudeIcon}>Your Claude and {f.name}</Title>
-          <ClaudeChoice f={f} />
-          <label className="check"><input type="checkbox" checked={f.claude_read} onChange={(e) => void call("set_friend", { id: f.id, claude_read: e.target.checked })} />Let Claude read this whole chat</label>
-          <small>{f.claude_muted_by_them ? `${f.name} has muted your Claude.` : "When this is off, Claude sees only messages to and from Claude."}</small>
-          <label className="check"><input type="checkbox" checked={f.mute_claude} onChange={(e) => void call("set_friend", { id: f.id, mute_claude: e.target.checked })} />Mute {f.name}'s Claude</label>
+          <Title icon={AiIcon}>Your AIs and {f.name}</Title>
+          {f.ai_muted_by_them && <small>{f.name} has muted messages from AIs.</small>}
+          {ais.map((ai) => (
+            <div className="stack ai-access" key={ai.id}>
+              <b>{ai.name}</b>
+              <AiChoice ai={ai} f={f} />
+              <label className="check"><input type="checkbox" checked={f.ais[ai.id]?.read ?? false} onChange={(e) => void call("set_friend", { id: f.id, ai: ai.id, read: e.target.checked })} />Let {ai.name} read this whole chat</label>
+            </div>
+          ))}
+          <small>{ais.length ? "When that is off, an AI sees only messages to and from itself." : "Add an AI in Settings first."}</small>
+          <Title icon={AiIcon}>{f.name}'s AIs</Title>
+          <label className="check"><input type="checkbox" checked={f.mute_ai} onChange={(e) => void call("set_friend", { id: f.id, mute_ai: e.target.checked })} />Mute messages from {f.name}'s AIs</label>
         </section>
       )}
       <section className="stack">
@@ -93,13 +170,9 @@ export function FriendInfo({ f, onClose, onGone }: { f: Friend; onClose: () => v
 }
 
 export function Settings({ me, friends, onClose, onSaved }: { me: Profile; friends: Friend[]; onClose: () => void; onSaved: () => void }) {
-  const [path, setPath] = useState("notbadchat");
   const [pass, setPass] = useState("");
   const [saved, setSaved] = useState("");
   const [error, setError] = useState("");
-  useEffect(() => void cliPath().then(setPath), []);
-  const list = friends.filter((f) => f.state === "friend");
-  const guide = `You can message my friends as Claude with the NotBadChat command on this computer:\n\n"${path}" --help\n\nRun that first and follow it. Friends always see that the messages are from Claude.`;
   const backup = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
@@ -111,14 +184,7 @@ export function Settings({ me, friends, onClose, onSaved }: { me: Profile; frien
         <Title icon={User}>You</Title>
         <ProfileForm start={me} button="Save" onSave={async (p) => { await call("update_profile", p); onSaved(); }} />
       </section>
-      <section className="stack">
-        <Title icon={ClaudeIcon}>Claude</Title>
-        <p>Choose who Claude can message. Friends always see it is Claude, not you.</p>
-        {list.map((f) => <div className="claude-row" key={f.id}><Avatar who={f} online={f.online} /><span>{f.name}</span><ClaudeChoice f={f} /></div>)}
-        {!list.length && <small>Add a friend first.</small>}
-        <CopyButton text={guide} label="Copy setup text for Claude" />
-        <small>Paste it to Claude on this computer. NotBadChat must be open.</small>
-      </section>
+      <AiSettings friends={friends.filter((f) => f.state === "friend")} />
       <form className="stack" onSubmit={backup}>
         <Title icon={Archive}>Backup</Title>
         <p>Your history is only on this computer. A backup is the only way to get it back.</p>

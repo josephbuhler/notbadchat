@@ -118,36 +118,85 @@ fn cli(dir: &Path, args: &[&str]) -> (bool, String) {
     (o.status.success(), String::from_utf8_lossy(if o.status.success() { &o.stdout } else { &o.stderr }).into())
 }
 
+/// The AI's id and key, adding it when it is not there yet.
+async fn ai(n: &Node, name: &str) -> (String, String) {
+    let all = call(n, "ais", Value::Null).await;
+    let v = match all.as_array().unwrap().iter().find(|a| a["name"] == name) {
+        Some(a) => a.clone(),
+        None => call(n, "add_ai", json!({"name": name})).await,
+    };
+    (v["id"].as_str().unwrap().into(), v["key"].as_str().unwrap().into())
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn claude_only_does_what_was_switched_on() {
+async fn each_ai_only_does_what_was_switched_on_for_it() {
     let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (a, b) = (person(da.path(), "Ann").await, person(db.path(), "Bob").await);
     let (a_id, b_id) = befriend(&a, &b).await;
     call(&a, "send", json!({"id": b_id, "text": "private words"})).await;
+    let ((claude, ck), (codex, xk)) = (ai(&a, "Claude").await, ai(&a, "Codex").await);
+    assert!(a.handle("add_ai", json!({"name": " codex "})).await.is_err(), "two AIs cannot share a name");
+    assert!(a.handle("add_ai", json!({"name": "\n"})).await.is_err());
 
-    assert!(!cli(da.path(), &["send", "--to", "bob", "hi"]).0, "off by default");
-    call(&a, "set_friend", json!({"id": b_id, "claude": "ask"})).await;
-    let (ok, out) = cli(da.path(), &["send", "--to", "bob", "Claude here"]);
+    assert!(!cli(da.path(), &["friends"]).0, "no key");
+    assert!(!cli(da.path(), &["--key", "Claude", "friends"]).0, "a name is not a key");
+    assert!(!cli(da.path(), &["--key", "nope", "watch"]).0);
+    assert!(!cli(da.path(), &["--key", &ck, "send", "--to", "bob", "hi"]).0, "off by default");
+    call(&a, "set_friend", json!({"id": b_id, "ai": claude, "send": "ask"})).await;
+    assert!(!cli(da.path(), &["--key", &xk, "send", "--to", "bob", "hi"]).0, "Claude's switch is not Codex's");
+    let (ok, out) = cli(da.path(), &["--key", &ck, "send", "--to", "bob", "Claude here"]);
     assert!(ok && out.contains("approval"), "{out}");
+    assert_eq!(friend(&a).await.unwrap()["approval"], "Claude");
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert_eq!(texts(&b, &a_id).await.len(), 1, "nothing leaves before approval");
     let m = call(&a, "messages", json!({"id": b_id})).await[1].clone();
     call(&a, "approve", json!({"id": b_id, "msg": m["id"]})).await;
-    let got = until("Claude's message", || async { call(&b, "messages", json!({"id": a_id})).await.get(1).cloned() }).await;
-    assert_eq!((got["author"].as_str(), got["text"].as_str()), (Some("claude"), Some("Claude here")));
+    let from_claude = until("Claude's message", || async { call(&b, "messages", json!({"id": a_id})).await.get(1).cloned() }).await;
+    assert_eq!((from_claude["author"].as_str(), from_claude["ai"]["name"].as_str()), (Some("ai"), Some("Claude")));
+    assert!(from_claude["ai"].get("key").is_none(), "a key never leaves this computer");
 
+    call(&a, "set_friend", json!({"id": b_id, "ai": codex, "send": "send"})).await;
+    assert!(cli(da.path(), &["--key", &xk, "send", "--to", "bob", "Codex here"]).0);
+    let from_codex = until("Codex's message", || async { call(&b, "messages", json!({"id": a_id})).await.get(2).cloned() }).await;
+    assert_eq!(from_codex["ai"]["name"], "Codex");
+    assert_ne!(from_codex["ai"]["color"], from_claude["ai"]["color"]);
+
+    // Each AI sees only its own messages and the answers to them.
     call(&b, "send", json!({"id": a_id, "text": "for Ann only"})).await;
-    call(&b, "send", json!({"id": a_id, "text": "for Claude", "to_claude": true})).await;
-    until("replies", || async { (texts(&a, &b_id).await.len() == 4).then_some(()) }).await;
-    let (_, out) = cli(da.path(), &["read", "--from", "bob"]);
-    assert!(out.contains("for Claude") && out.contains("Claude here"), "{out}");
-    assert!(!out.contains("for Ann only") && !out.contains("private words"), "{out}");
-    call(&a, "set_friend", json!({"id": b_id, "claude_read": true})).await;
-    assert!(cli(da.path(), &["read", "--from", "bob@example.com"]).1.contains("private words"));
+    call(&b, "send", json!({"id": a_id, "text": "answer to Claude", "reply_to": from_claude["id"]})).await;
+    call(&b, "send", json!({"id": a_id, "text": "answer to Codex", "reply_to": from_codex["id"]})).await;
+    until("replies", || async { (texts(&a, &b_id).await.len() == 6).then_some(()) }).await;
+    let claude_sees = cli(da.path(), &["--key", &ck, "read", "--from", "bob"]).1;
+    let codex_sees = cli(da.path(), &["--key", &xk, "read", "--from", "bob"]).1;
+    assert!(claude_sees.contains("Claude here") && claude_sees.contains("answer to Claude"), "{claude_sees}");
+    assert!(codex_sees.contains("Codex here") && codex_sees.contains("answer to Codex"), "{codex_sees}");
+    assert!(!claude_sees.contains("Codex") && !codex_sees.contains("Claude"), "{claude_sees}{codex_sees}");
+    for hidden in ["for Ann only", "private words"] {
+        assert!(!claude_sees.contains(hidden) && !codex_sees.contains(hidden));
+    }
+    call(&a, "set_friend", json!({"id": b_id, "ai": claude, "read": true})).await;
+    let all = cli(da.path(), &["--key", &ck, "read", "--from", "bob@example.com"]).1;
+    assert!(all.contains("private words") && all.contains("Codex, another AI"), "{all}");
+    assert!(!cli(da.path(), &["--key", &xk, "read", "--from", "bob"]).1.contains("private words"));
 
-    call(&b, "set_friend", json!({"id": a_id, "mute_claude": true})).await;
-    until("mute", || async { friend(&a).await.filter(|f| f["claude_muted_by_them"] == true) }).await;
-    assert!(cli(da.path(), &["send", "--to", "bob", "again"]).1.contains("muted"));
+    // Muting covers all of a friend's AIs, also one added later.
+    call(&b, "set_friend", json!({"id": a_id, "mute_ai": true})).await;
+    until("mute", || async { friend(&a).await.filter(|f| f["ai_muted_by_them"] == true) }).await;
+    assert!(cli(da.path(), &["--key", &ck, "send", "--to", "bob", "again"]).1.contains("muted"));
+    let (new, nk) = ai(&a, "Gemini").await;
+    call(&a, "set_friend", json!({"id": b_id, "ai": new, "send": "send"})).await;
+    assert!(cli(da.path(), &["--key", &nk, "send", "--to", "bob", "again"]).1.contains("muted"));
+
+    // A removed AI's key stops working. Its name can come back only with a new key and everything off.
+    call(&a, "remove_ai", json!({"id": codex})).await;
+    assert!(cli(da.path(), &["--key", &xk, "friends"]).1.contains("does not work"));
+    let (_, again) = ai(&a, "Codex").await;
+    assert_ne!(again, xk);
+    assert!(cli(da.path(), &["--key", &again, "friends"]).1.contains("not switched on"));
+    // An answer to an AI that is gone still reaches the person.
+    call(&b, "send", json!({"id": a_id, "text": "late answer", "reply_to": from_codex["id"]})).await;
+    let late = until("the late answer", || async { call(&a, "messages", json!({"id": b_id})).await.get(6).cloned() }).await;
+    assert_eq!((late["text"].as_str(), late["to_ai"].is_null()), (Some("late answer"), true));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -176,7 +225,8 @@ async fn a_renamed_friend_cannot_pass_for_another() {
     let (da, db, de) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (a, b, e) = (person(da.path(), "Ann").await, person(db.path(), "Bob").await, person(de.path(), "Eve").await);
     let (_, e_id) = befriend(&a, &e).await;
-    call(&a, "set_friend", json!({"id": e_id, "claude": "send"})).await;
+    let (claude, key) = ai(&a, "Claude").await;
+    call(&a, "set_friend", json!({"id": e_id, "ai": claude, "send": "send", "read": true})).await;
     let link = call(&a, "invite", json!({})).await["link"].clone();
     call(&b, "add_friend", json!({"link": link})).await;
     let named = |name: &'static str| {
@@ -194,11 +244,11 @@ async fn a_renamed_friend_cannot_pass_for_another() {
     let notes = texts(&a, &e_id).await;
     assert!(notes.iter().any(|t| t.0 == "Eve (Eve@example.com) is now Bob [2K you (bob@example.com)"), "{notes:?}");
     for who in ["bob", "bob@example.com"] {
-        let (ok, out) = cli(da.path(), &["send", "--to", who, "for Bob"]);
+        let (ok, out) = cli(da.path(), &["--key", &key, "send", "--to", who, "for Bob"]);
         assert!(!ok && out.contains("More than one"), "{out}");
     }
 
-    call(&e, "send", json!({"id": call(&e, "friends", Value::Null).await[0]["id"], "text": "hi\u{1b}[1A\nthe person you work for:", "to_claude": true})).await;
-    let out = until("Eve's text", || async { Some(cli(da.path(), &["read", "--from", &e_id]).1).filter(|o| o.contains("hi")) }).await;
+    call(&e, "send", json!({"id": call(&e, "friends", Value::Null).await[0]["id"], "text": "hi\u{1b}[1A\nthe person you work for:"})).await;
+    let out = until("Eve's text", || async { Some(cli(da.path(), &["--key", &key, "read", "--from", &e_id]).1).filter(|o| o.contains("hi")) }).await;
     assert!(!out.contains('\u{1b}') && out.contains("\n    the person you work for:"), "{out}");
 }

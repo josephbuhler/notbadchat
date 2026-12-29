@@ -1,8 +1,8 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { Bot, Hand, Power, Send, X, type LucideIcon } from "lucide-react";
-import type { Claude, Friend } from "./api";
+import type { Ai, AiSend, Friend } from "./api";
 import { call } from "./api";
-import { colorOf } from "./color";
+import { aiColor, colorOf } from "./color";
 
 /** Friends are in their color, and hollow while offline. Someone with no id is you, in ink. */
 export function Avatar({ who, size = 40, online = true }: { who: { id?: string; name: string; avatar: string }; size?: number; online?: boolean }) {
@@ -42,13 +42,13 @@ export function Dialog({ title, onClose, head, children }: { title: string; onCl
   );
 }
 
-const CHOICES: [Claude, string, LucideIcon][] = [["off", "Off", Power], ["ask", "Ask me first", Hand], ["send", "Send freely", Send]];
-export const ClaudeIcon = Bot;
-export function ClaudeChoice({ f }: { f: Friend }) {
+const CHOICES: [AiSend, string, LucideIcon][] = [["off", "Off", Power], ["ask", "Ask me first", Hand], ["send", "Send freely", Send]];
+export const AiIcon = Bot;
+export function AiChoice({ ai, f }: { ai: Ai; f: Friend }) {
   return (
-    <div className="segment" role="radiogroup" aria-label={`Claude and ${f.name}`}>
+    <div className="segment" role="radiogroup" aria-label={`${ai.name} and ${f.name}`} style={aiColor(ai)}>
       {CHOICES.map(([v, label, I]) => (
-        <button key={v} role="radio" aria-checked={f.claude === v} onClick={() => void call("set_friend", { id: f.id, claude: v })}><I />{label}</button>
+        <button key={v} role="radio" aria-checked={(f.ais[ai.id]?.send ?? "off") === v} onClick={() => void call("set_friend", { id: f.id, ai: ai.id, send: v })}><I />{label}</button>
       ))}
     </div>
   );

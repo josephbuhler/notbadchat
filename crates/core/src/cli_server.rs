@@ -1,5 +1,5 @@
 //! The local door the `notbadchat` command uses. It listens on this computer only, and a caller must
-//! know the secret in `cli.json`, which only this user can read.
+//! know the secret in `cli.json`, which only this user can read. The key says which AI is calling.
 use crate::{crypto, node::Node};
 use anyhow::Result;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -58,24 +58,33 @@ async fn serve(node: Node, secret: String, s: TcpStream) -> Result<()> {
         return Ok(());
     }
     let cmd = req["cmd"].as_str().unwrap_or("");
+    let key = req["key"].as_str().unwrap_or("");
     if cmd == "watch" {
         let mut ev = node.events();
+        // A wrong key is refused now, not when the first message arrives.
+        if let Err(e) = node.ai_event(key, &Value::Null) {
+            return refuse(&mut w, e).await;
+        }
         loop {
             match ev.recv().await {
-                Ok(e) => {
-                    if let Some(m) = node.claude_event(&e) {
-                        w.write_all(format!("{}\n", json!({"ok": m})).as_bytes()).await?;
-                    }
-                }
+                Ok(e) => match node.ai_event(key, &e) {
+                    Ok(Some(m)) => w.write_all(format!("{}\n", json!({"ok": m})).as_bytes()).await?,
+                    Ok(None) => {}
+                    Err(e) => return refuse(&mut w, e).await,
+                },
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(_) => return Ok(()),
             }
         }
     }
-    let out = match node.claude(cmd, &req["args"]) {
-        Ok(v) => json!({"ok": v}),
-        Err(e) => json!({"error": e.to_string()}),
-    };
-    w.write_all(format!("{out}\n").as_bytes()).await?;
+    match node.ai_command(key, cmd, &req["args"]) {
+        Ok(v) => w.write_all(format!("{}\n", json!({"ok": v})).as_bytes()).await?,
+        Err(e) => return refuse(&mut w, e).await,
+    }
+    Ok(())
+}
+
+async fn refuse(w: &mut (impl AsyncWriteExt + Unpin), e: anyhow::Error) -> Result<()> {
+    w.write_all(format!("{}\n", json!({"error": e.to_string()})).as_bytes()).await?;
     Ok(())
 }

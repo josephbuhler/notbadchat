@@ -40,13 +40,12 @@ fn show(app: &AppHandle) {
 fn notice(ev: &Value) -> Option<String> {
     let from = ev["from"].as_str().unwrap_or("A friend");
     match ev["type"].as_str()? {
-        "messages" if ev["incoming"].is_object() => Some(if ev["incoming"]["author"] == "claude" {
-            format!("New message from {from}'s Claude")
-        } else {
-            format!("New message from {from}")
+        "messages" if ev["incoming"].is_object() => Some(match ev["incoming"]["ai"]["name"].as_str() {
+            Some(ai) => format!("New message from {from}'s AI, {ai}"),
+            None => format!("New message from {from}"),
         }),
         "request" => Some(format!("{from} wants to be friends")),
-        "approval" => Some(format!("Claude has a message for {from}. Approve it in NotBadChat")),
+        "approval" => Some(format!("{} has a message for {from}. Approve it in NotBadChat", ev["ai"].as_str().unwrap_or("Your AI"))),
         _ => None,
     }
 }

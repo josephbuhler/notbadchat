@@ -3,7 +3,7 @@ use crate::crypto::{self, Key};
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -23,14 +23,40 @@ pub enum FriendState {
     Blocked,
 }
 
-/// What Claude may do with one friend.
+/// An AI the person added. Whoever holds its key speaks as it, and nothing else decides the label.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Ai {
+    #[serde(flatten)]
+    pub label: AiLabel,
+    pub key: String,
+}
+
+/// How an AI is shown, on both sides of a chat.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct AiLabel {
+    pub id: String,
+    pub name: String,
+    /// A place in the window's list of AI colors. 0 is Claude's.
+    pub color: u8,
+}
+
+/// Whether an AI may write to one friend.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ClaudeAccess {
+pub enum AiSend {
     #[default]
     Off,
     Ask,
     Send,
+}
+
+/// What one AI may do with one friend.
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiAccess {
+    pub send: AiSend,
+    /// It may read the whole chat, not only messages to and from itself.
+    pub read: bool,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -43,12 +69,18 @@ pub struct Friend {
     pub addr: Option<serde_json::Value>,
     /// The invite token we present while our request is pending.
     pub token: String,
-    pub claude: ClaudeAccess,
-    pub claude_read: bool,
-    /// We do not want messages from this friend's Claude.
-    pub mute_claude: bool,
-    /// This friend does not want messages from our Claude.
-    pub claude_muted_by_them: bool,
+    /// By AI id. One that is not here may do nothing.
+    pub ais: HashMap<String, AiAccess>,
+    /// We do not want messages from this friend's AIs.
+    pub mute_ai: bool,
+    /// This friend does not want messages from our AIs.
+    pub ai_muted_by_them: bool,
+}
+
+impl Friend {
+    pub fn access(&self, ai: &AiLabel) -> AiAccess {
+        self.ais.get(&ai.id).copied().unwrap_or_default()
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -64,7 +96,8 @@ pub struct ImageInfo {
 pub enum Author {
     #[default]
     Person,
-    Claude,
+    #[serde(alias = "claude")]
+    Ai,
     /// A local note, such as a missed call. Never sent.
     Note,
 }
@@ -75,13 +108,16 @@ pub struct Body {
     pub author: Author,
     pub text: String,
     pub image: Option<ImageInfo>,
-    pub to_claude: bool,
+    /// Which AI wrote it.
+    pub ai: Option<AiLabel>,
+    /// Which of the receiver's AIs it answers.
+    pub to_ai: Option<AiLabel>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MsgState {
-    /// Claude wrote it and the person has not approved it yet.
+    /// An AI wrote it and the person has not approved it yet.
     Approval,
     Waiting,
     Delivered,
@@ -231,10 +267,10 @@ impl Store {
     pub fn message(&self, peer: &str, id: &str) -> Result<Option<Message>> {
         Ok(self.message_rows("SELECT * FROM messages WHERE peer=? AND id=?", params![peer, id])?.pop())
     }
-    pub fn waiting(&self, peer: &str) -> Result<Vec<Message>> {
+    pub fn in_state(&self, peer: &str, state: MsgState) -> Result<Vec<Message>> {
         self.message_rows(
-            "SELECT * FROM messages WHERE peer=? AND state='waiting' ORDER BY ts, rowid",
-            params![peer],
+            "SELECT * FROM messages WHERE peer=? AND state=? ORDER BY ts, rowid",
+            params![peer, state.as_str()],
         )
     }
     pub fn all_messages(&self) -> Result<Vec<Message>> {

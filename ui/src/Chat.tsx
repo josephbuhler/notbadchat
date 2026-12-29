@@ -2,8 +2,8 @@ import { Check, CheckCheck, ChevronUp, Clock, CornerUpLeft, ImagePlus, Phone, Se
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { call, errorText, onEvent, prepareImage, type Draft, type Friend, type ImageInfo, type Message } from "./api";
 import { startCall, useCall } from "./call";
-import { colorOf } from "./color";
-import { Avatar, ClaudeIcon, Fail, IconButton } from "./parts";
+import { aiColor, colorOf } from "./color";
+import { Avatar, AiIcon, Fail, IconButton } from "./parts";
 
 const cache = new Map<string, string>();
 
@@ -45,7 +45,7 @@ const dayName = (ts: number) => {
 };
 /** Messages close together from the same sender read as one group, with one time under the last. */
 const together = (a?: Message, b?: Message) =>
-  !!a && !!b && a.author !== "note" && a.author === b.author && a.out === b.out && a.state === b.state && a.to_claude === b.to_claude
+  !!a && !!b && a.author !== "note" && a.author === b.author && a.out === b.out && a.state === b.state && a.ai?.id === b.ai?.id && a.to_ai?.id === b.to_ai?.id
   && b.ts - a.ts < 180_000 && day(a.ts) === day(b.ts);
 
 function Item({ m, f, me, prev, next, onOpen }: { m: Message; f: Friend; me: string; prev?: Message; next?: Message; onOpen: (u: string, n: string) => void }) {
@@ -61,9 +61,9 @@ function Item({ m, f, me, prev, next, onOpen }: { m: Message; f: Friend; me: str
       {m.author === "note" ? (
         <div className="day">{m.text} · {time(m.ts)}</div>
       ) : (
-        <div className={`msg ${m.out ? "out" : "in"} by-${m.author} ${first ? "first" : ""} ${last ? "last" : ""}`}>
-          {first && m.author === "claude" && <strong><ClaudeIcon />Claude · for {m.out ? me : f.name}</strong>}
-          {first && m.to_claude && <strong><CornerUpLeft />To Claude</strong>}
+        <div className={`msg ${m.out ? "out" : "in"} by-${m.author} ${first ? "first" : ""} ${last ? "last" : ""}`} style={m.ai ? aiColor(m.ai) : undefined}>
+          {first && m.ai && <strong><AiIcon />{m.ai.name} · for {m.out ? me : f.name}</strong>}
+          {first && m.to_ai && <strong><CornerUpLeft />To {m.to_ai.name}</strong>}
           <div className="bubble" style={m.image ? { width: pictureWidth(m.image) } : undefined}>
             {m.image && <Picture m={m} onOpen={onOpen} />}
             {m.text && <span>{m.text}</span>}
@@ -83,7 +83,7 @@ function Item({ m, f, me, prev, next, onOpen }: { m: Message; f: Friend; me: str
   );
 }
 
-function Composer({ f, replyToClaude }: { f: Friend; replyToClaude: string }) {
+function Composer({ f, answer }: { f: Friend; answer?: Message }) {
   const [text, setText] = useState("");
   const [image, setImage] = useState<Draft | null>(null);
   const [error, setError] = useState("");
@@ -91,7 +91,8 @@ function Composer({ f, replyToClaude }: { f: Friend; replyToClaude: string }) {
   const [skip, setSkip] = useState("");
   const [drag, setDrag] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
-  const toClaude = !!replyToClaude && skip !== replyToClaude;
+  // The last message came from their AI, so what you type answers it unless you say otherwise.
+  const to = answer && skip !== answer.id ? answer : undefined;
 
   const pick = async (file?: File | null) => {
     if (!file) return;
@@ -127,7 +128,7 @@ function Composer({ f, replyToClaude }: { f: Friend; replyToClaude: string }) {
     setError("");
     try {
       const im = image && { name: image.name, mime: image.mime, w: image.w, h: image.h, data: image.data };
-      await call("send", { id: f.id, text: text.trim(), image: im, to_claude: toClaude });
+      await call("send", { id: f.id, text: text.trim(), image: im, reply_to: to?.id });
       if (image) URL.revokeObjectURL(image.url);
       setText("");
       setImage(null);
@@ -139,7 +140,7 @@ function Composer({ f, replyToClaude }: { f: Friend; replyToClaude: string }) {
   return (
     <footer className={drag ? "composer drag" : "composer"}>
       <Fail text={error} />
-      {toClaude && <div className="chip"><span><ClaudeIcon />Replying to {f.name}'s Claude</span><button onClick={() => setSkip(replyToClaude)}><User />Reply to {f.name} instead</button></div>}
+      {to?.ai && <div className="chip" style={aiColor(to.ai)}><span><AiIcon />Replying to {f.name}'s {to.ai.name}</span><button onClick={() => setSkip(to.id)}><User />Reply to {f.name} instead</button></div>}
       {image && (
         <div className="preview">
           <img src={image.url} alt="" />
@@ -212,7 +213,7 @@ export function Chat({ f, me, onInfo }: { f: Friend; me: string; onInfo: () => v
             {list?.map((m, i) => <Item key={m.id} m={m} f={f} me={me} prev={list[i - 1]} next={list[i + 1]} onOpen={(url, name) => setOpen({ url, name })} />)}
             <Fail text={error} />
           </div>
-          <Composer key={f.id} f={f} replyToClaude={last && !last.out && last.author === "claude" ? last.id : ""} />
+          <Composer key={f.id} f={f} answer={last && !last.out && last.ai ? last : undefined} />
         </>
       ) : (
         <p className="hint">{f.state === "blocked" ? `You blocked ${f.name}. Paste their link under Add a friend to undo it.` : `Waiting for ${f.name} to accept. You both need NotBadChat open.`}</p>

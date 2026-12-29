@@ -31,7 +31,8 @@ export async function host(port) {
   }
   return {
     url, api,
-    cli: (...a) => execFileSync("target/debug/notbadchat", a, { env: { ...process.env, NOTBADCHAT_DIR: dir }, encoding: "utf8" }),
+    /** Runs the command as one of this person's AIs. */
+    cli: (key, ...a) => execFileSync("target/debug/notbadchat", ["--key", key, ...a], { env: { ...process.env, NOTBADCHAT_DIR: dir }, encoding: "utf8" }),
     kill: () => child.kill(),
     remove: () => { child.kill(); rmSync(dir, { recursive: true, force: true }); },
   };

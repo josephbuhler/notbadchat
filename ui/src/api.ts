@@ -1,18 +1,21 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
-export type Claude = "off" | "ask" | "send";
+export type AiSend = "off" | "ask" | "send";
+/** How an AI is shown, on both sides of a chat. */
+export interface AiLabel { id: string; name: string; color: number }
+export interface Ai extends AiLabel { key: string }
 export interface Profile { name: string; email: string; avatar: string }
 export interface ImageInfo { name: string; mime: string; w: number; h: number }
 export interface Message {
   peer: string; id: string; ts: number; out: boolean;
   state: "approval" | "waiting" | "delivered" | "unread" | "read";
-  author: "person" | "claude" | "note"; text: string; image: ImageInfo | null; to_claude: boolean;
+  author: "person" | "ai" | "note"; text: string; image: ImageInfo | null; ai: AiLabel | null; to_ai: AiLabel | null;
 }
 export interface Friend extends Profile {
   id: string; state: "pending_out" | "pending_in" | "friend" | "blocked";
-  claude: Claude; claude_read: boolean; mute_claude: boolean; claude_muted_by_them: boolean;
-  online: boolean; direct: boolean | null; unread: number; waiting: number; approval: number; last: Message | null;
+  ais: Record<string, { send: AiSend; read: boolean }>; mute_ai: boolean; ai_muted_by_them: boolean;
+  online: boolean; direct: boolean | null; unread: number; waiting: number; approval: string | null; last: Message | null;
 }
 export type AppEvent =
   | { type: "friends" }

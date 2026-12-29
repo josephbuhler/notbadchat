@@ -3,8 +3,8 @@
 //! Each side opens one long-lived "control" stream for everything small, so order is kept, and one
 //! short stream per image, so a big image never delays a ringing call.
 use crate::{
-    node::{Inner, now},
-    store::{Author, Body, FriendState, ImageInfo, Message, MsgState, Profile},
+    node::{Inner, check_ai_name, now},
+    store::{AiLabel, Author, Body, FriendState, ImageInfo, Message, MsgState, Profile},
 };
 use anyhow::{Result, bail, ensure};
 use iroh::endpoint::{Connection, RecvStream, SendStream};
@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use tokio::sync::mpsc;
 
-pub const ALPN: &[u8] = b"notbadchat/1";
+pub const ALPN: &[u8] = b"notbadchat/2";
 pub const MAX_IMAGE: usize = 10 * 1024 * 1024;
 pub const MAX_TEXT: usize = 20_000;
 const MAX_FRAME: usize = 1024 * 1024;
@@ -24,9 +24,11 @@ const IMAGE: u8 = 1;
 pub struct WireMsg {
     pub id: String,
     pub ts: i64,
-    pub claude: bool,
+    /// Set when an AI wrote it.
+    pub ai: Option<AiLabel>,
     pub text: String,
-    pub to_claude: bool,
+    /// The id of the receiver's AI it answers.
+    pub to_ai: Option<String>,
     pub image: Option<ImageInfo>,
 }
 
@@ -40,7 +42,7 @@ pub enum Wire {
         accepted: bool,
         /// Proof that the sender holds the receiver's invite link.
         token: String,
-        mute_claude: bool,
+        mute_ai: bool,
     },
     Msg(WireMsg),
     Ack { id: String },
@@ -174,11 +176,17 @@ pub fn valid_image(info: &ImageInfo, bytes: &[u8]) -> bool {
     bytes.starts_with(magic) && bytes.len() <= MAX_IMAGE && info.name.len() <= 300
 }
 
+/// A friend's app chose this label, so it gets the same limits as ours.
+fn checked_label(a: AiLabel) -> Result<AiLabel> {
+    ensure!(a.id.len() <= 64, "that AI's id is too long");
+    Ok(AiLabel { name: check_ai_name(&a.name)?, ..a })
+}
+
 impl Inner {
     fn on_wire(self: &Arc<Self>, id: &str, peer: &Peer, w: Wire) -> Result<()> {
         match w {
-            Wire::Hello { profile, addr, accepted, token, mute_claude } => {
-                self.on_hello(id, peer, profile, addr, accepted, token, mute_claude)
+            Wire::Hello { profile, addr, accepted, token, mute_ai } => {
+                self.on_hello(id, peer, profile, addr, accepted, token, mute_ai)
             }
             Wire::Msg(m) => self.on_message(id, peer, m, None),
             Wire::Ack { id: msg } => {
@@ -204,10 +212,17 @@ impl Inner {
             ensure!(image.as_deref().is_some_and(|b| valid_image(info, b)), "not a supported image");
         }
         let ack = Wire::Ack { id: m.id.clone() };
-        if m.claude && f.mute_claude {
+        if m.ai.is_some() && f.mute_ai {
             let _ = peer.tx.send(ack);
             return Ok(());
         }
+        let ai = m.ai.map(checked_label).transpose()?;
+        // Their app names one of our AIs by id. The name comes from our own list, and an AI that is gone
+        // leaves the message to the person.
+        let to_ai = match m.to_ai {
+            Some(to) => self.ais()?.into_iter().map(|a| a.label).find(|a| a.id == to),
+            None => None,
+        };
         let msg = Message {
             peer: id.into(),
             id: m.id,
@@ -215,10 +230,11 @@ impl Inner {
             out: false,
             state: MsgState::Unread,
             body: Body {
-                author: if m.claude { Author::Claude } else { Author::Person },
+                author: if ai.is_some() { Author::Ai } else { Author::Person },
                 text: m.text,
                 image: m.image,
-                to_claude: m.to_claude,
+                ai,
+                to_ai,
             },
         };
         let new = self.store().add_message(&msg, image.as_deref())?;
@@ -227,5 +243,17 @@ impl Inner {
             self.emit(json!({"type": "messages", "peer": id, "incoming": msg, "from": f.profile.name}));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_friends_ai_label_is_cleaned_and_capped() {
+        let l = |id: &str, name: &str| checked_label(AiLabel { id: id.into(), name: name.into(), color: 255 });
+        assert_eq!(l("x", " Co\u{202e}dex\n").unwrap().name, "Co dex");
+        assert!(l("x", &"a".repeat(25)).is_err() && l("x", "\u{1b}").is_err() && l(&"i".repeat(65), "Codex").is_err());
     }
 }

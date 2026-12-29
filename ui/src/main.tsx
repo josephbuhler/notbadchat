@@ -16,7 +16,7 @@ function subtitle(f: Friend) {
   if (f.state === "pending_out") return "Waiting for them to accept";
   if (f.state === "blocked") return "Blocked";
   const s = f.online ? "Online" : "Offline";
-  if (f.approval) return `${s} · Claude needs your OK`;
+  if (f.approval) return `${s} · ${f.approval} needs your OK`;
   if (f.waiting && !f.online) return `${s} · ${f.waiting} waiting`;
   return s;
 }
@@ -37,7 +37,7 @@ function Search({ friends, onOpen }: { friends: Friend[]; onOpen: (id: string) =
         <div className="hits">
           {hits.map((m) => (
             <button key={m.peer + m.id} className="person here" style={colorOf(m.peer)} onClick={() => { onOpen(m.peer); setQ(""); }}>
-              <span><b>{name(m.peer)}</b><small>{m.out ? (m.author === "claude" ? "Claude: " : "You: ") : ""}{m.text}</small></span>
+              <span><b>{name(m.peer)}</b><small>{m.out ? (m.ai ? `${m.ai.name}: ` : "You: ") : ""}{m.text}</small></span>
             </button>
           ))}
           {!hits.length && <p className="hint">No messages found.</p>}
