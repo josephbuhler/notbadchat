@@ -25,35 +25,10 @@ jobs:
       - run: npm ci
       - run: node scripts/sidecar.mjs
       - run: npx tauri build --features selftest --bundles app
-      - name: The released app, as a friend would download it
-        run: |
-          sw_vers
-          gh release download --pattern "*_$(uname -m | sed 's/arm64/aarch64/;s/x86_64/x64/').dmg" --dir dl "$(gh release list --limit 1 --json tagName --jq '.[0].tagName')"
-          xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;$(uuidgen)" dl/*.dmg
-          hdiutil attach -nobrowse -mountpoint /tmp/dmg dl/*.dmg
-          ls -la /tmp/dmg
-          codesign --verify --deep --strict --verbose=2 /tmp/dmg/NotBadChat.app
-          codesign -d --entitlements - /tmp/dmg/NotBadChat.app
-          spctl --assess --type execute --verbose=4 /tmp/dmg/NotBadChat.app || echo "Gatekeeper asks first, as expected for an unsigned app"
-          mkdir -p shots /tmp/fresh
-          cp -R /tmp/dmg/NotBadChat.app /tmp/fresh/
-          xattr -r -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;$(uuidgen)" /tmp/fresh/NotBadChat.app
-          open /tmp/fresh/NotBadChat.app || true
-          sleep 12
-          screencapture -x shots/mac-1-first-open.png || true
-          pgrep -fl notbadchat-app || echo "Not running yet: the Mac is asking first"
-          pkill -f notbadchat-app || true
-          # What Open Anyway does.
-          xattr -r -d com.apple.quarantine /tmp/fresh/NotBadChat.app
-          NOTBADCHAT_DIR=/tmp/fresh/data open /tmp/fresh/NotBadChat.app
-          sleep 10
-          pgrep -fl /tmp/fresh/NotBadChat.app
-          screencapture -x shots/mac-2-allowed.png || true
-          pkill -f notbadchat-app; sleep 2
       - name: Start the app
         run: |
           cp -R target/release/bundle/macos/NotBadChat.app /Applications/
-          open /Applications/NotBadChat.app --env SELFTEST_LOG=/tmp/selftest.log --env SELFTEST_NAME=Mac
+          open /Applications/NotBadChat.app --env SELFTEST_LOG=/tmp/selftest.log --env SELFTEST_NAME=Mac > /dev/null 2>&1 &
           for _ in $(seq 120); do grep -qE '^(LINK|FAIL)' /tmp/selftest.log 2>/dev/null && break; sleep 1; done
           cat /tmp/selftest.log
           grep '^LINK' /tmp/selftest.log | cut -d' ' -f2 > link.txt
@@ -62,9 +37,10 @@ jobs:
         with: { name: mac-link, path: link.txt }
       - name: Chat and call the Windows PC
         run: |
+          source .github/shot.sh; seen=
           for n in $(seq 1500); do
             grep -qE '^(DONE|FAIL)' /tmp/selftest.log && break
-            if grep -q '^CALL.*"video call"' /tmp/selftest.log && [ ! -f shots/mac-3-call.png ]; then screencapture -x shots/mac-3-call.png || true; fi
+            if [ -z "$seen" ] && grep -q '^CALL.*"video call"' /tmp/selftest.log; then seen=1; shot mac-3-call; fi
             sleep 2
           done
           cat /tmp/selftest.log
@@ -72,15 +48,41 @@ jobs:
           /Applications/NotBadChat.app/Contents/MacOS/notbadchat --key "$(grep '^KEY' /tmp/selftest.log | cut -d' ' -f2)" friends
       - name: Restart, and ask for the real microphone
         run: |
+          source .github/shot.sh
           pkill -f notbadchat-app; sleep 3
-          open /Applications/NotBadChat.app --env SELFTEST_LOG=/tmp/restart.log --env SELFTEST_RESTART=1
-          sleep 20; screencapture -x shots/mac-4-microphone.png || true
+          open /Applications/NotBadChat.app --env SELFTEST_LOG=/tmp/restart.log --env SELFTEST_RESTART=1 > /dev/null 2>&1 &
+          sleep 15; shot mac-4-microphone
           for _ in $(seq 60); do grep -qE '^(MICROPHONE|FAIL)' /tmp/restart.log && break; sleep 1; done
           cat /tmp/restart.log
           grep -q '^RESTART' /tmp/restart.log
-      - if: always()
-        uses: actions/upload-artifact@v7
-        with: { name: mac-shots, path: shots }
+      - name: The released app, as a friend would download it
+        if: always()
+        timeout-minutes: 8
+        run: |
+          set +e; source .github/shot.sh; pkill -f notbadchat-app
+          sw_vers
+          gh release download --pattern "*_$(uname -m | sed 's/arm64/aarch64/;s/x86_64/x64/').dmg" --dir dl "$(gh release list --limit 1 --json tagName --jq '.[0].tagName')"
+          xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;$(uuidgen)" dl/*.dmg
+          hdiutil attach -nobrowse -mountpoint /tmp/dmg dl/*.dmg
+          ls -la /tmp/dmg
+          codesign --verify --deep --strict --verbose=2 /tmp/dmg/NotBadChat.app
+          codesign -d --entitlements - /tmp/dmg/NotBadChat.app
+          spctl --assess --type execute --verbose=4 /tmp/dmg/NotBadChat.app || echo "Gatekeeper asks first, as expected for an unsigned app"
+          mkdir -p /tmp/fresh
+          cp -R /tmp/dmg/NotBadChat.app /tmp/fresh/
+          xattr -r -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;$(uuidgen)" /tmp/fresh/NotBadChat.app
+          # In the background: this waits as long as the warning is on screen.
+          open /tmp/fresh/NotBadChat.app > /dev/null 2>&1 &
+          sleep 15
+          shot mac-1-first-open
+          pkill -x open; pkill CoreServicesUIAgent; pkill -f /tmp/fresh/NotBadChat.app
+          # What Open Anyway does.
+          xattr -r -d com.apple.quarantine /tmp/fresh/NotBadChat.app
+          open -n /tmp/fresh/NotBadChat.app --env NOTBADCHAT_DIR=/tmp/fresh/data > /dev/null 2>&1 &
+          sleep 15
+          pgrep -fl /tmp/fresh/NotBadChat.app
+          shot mac-2-allowed
+          pkill -f /tmp/fresh/NotBadChat.app || true
 
   windows:
     runs-on: windows-11-arm
