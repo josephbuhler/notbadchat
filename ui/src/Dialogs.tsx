@@ -1,8 +1,9 @@
-import { Archive, Ban, Check, Copy, Download, Link, Plus, RefreshCw, Trash2, User, UserMinus, X } from "lucide-react";
+import { Archive, Ban, Check, Copy, Download, Link, Monitor, Moon, Palette, Plus, RefreshCw, Sun, Trash2, User, UserMinus, X, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { call, cliPath, errorText, type Ai, type Friend, type Profile } from "./api";
 import { aiColor } from "./color";
 import { Avatar, AiChoice, AiIcon, Dialog, Fail, Title } from "./parts";
+import { setMode, useMode, type Mode } from "./theme";
 import { ProfileForm } from "./Setup";
 
 async function copy(text: string) {
@@ -169,6 +170,19 @@ export function FriendInfo({ f, onClose, onGone }: { f: Friend; onClose: () => v
   );
 }
 
+const MODES: [Mode, string, LucideIcon][] = [["system", "Same as computer", Monitor], ["light", "Light", Sun], ["dark", "Dark", Moon]];
+function Look() {
+  const mode = useMode();
+  return (
+    <section className="stack">
+      <Title icon={Palette}>Look</Title>
+      <div className="segment plain" role="radiogroup" aria-label="Look">
+        {MODES.map(([v, label, I]) => <button key={v} role="radio" aria-checked={mode === v} onClick={() => setMode(v)}><I />{label}</button>)}
+      </div>
+    </section>
+  );
+}
+
 export function Settings({ me, friends, onClose, onSaved }: { me: Profile; friends: Friend[]; onClose: () => void; onSaved: () => void }) {
   const [pass, setPass] = useState("");
   const [saved, setSaved] = useState("");
@@ -184,6 +198,7 @@ export function Settings({ me, friends, onClose, onSaved }: { me: Profile; frien
         <Title icon={User}>You</Title>
         <ProfileForm start={me} button="Save" onSave={async (p) => { await call("update_profile", p); onSaved(); }} />
       </section>
+      <Look />
       <AiSettings friends={friends.filter((f) => f.state === "friend")} />
       <form className="stack" onSubmit={backup}>
         <Title icon={Archive}>Backup</Title>

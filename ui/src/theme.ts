@@ -1,0 +1,30 @@
+import { isTauri } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useSyncExternalStore } from "react";
+
+export type Mode = "system" | "light" | "dark";
+const KEY = "mode";
+const dark = matchMedia("(prefers-color-scheme: dark)");
+const subs = new Set<() => void>();
+let mode: Mode = "system";
+try { const m = localStorage.getItem(KEY); if (m === "light" || m === "dark") mode = m; } catch { /* Follow the computer. */ }
+
+function show() {
+  document.documentElement.dataset.theme = mode === "system" ? (dark.matches ? "dark" : "light") : mode;
+}
+
+/** The title bar belongs to the computer, so it is told too. */
+const titleBar = () => { if (isTauri()) void getCurrentWindow().setTheme(mode === "system" ? null : mode).catch(() => {}); };
+
+export function setMode(m: Mode) {
+  mode = m;
+  try { localStorage.setItem(KEY, m); } catch { /* Still right until the app closes. */ }
+  show();
+  titleBar();
+  subs.forEach((f) => f());
+}
+export const useMode = () => useSyncExternalStore((f) => (subs.add(f), () => void subs.delete(f)), () => mode);
+
+dark.addEventListener("change", show);
+show();
+if (mode !== "system") titleBar();

@@ -9,6 +9,7 @@ import { assignColors, colorOf } from "./color";
 import { AddFriend, FriendInfo, Settings } from "./Dialogs";
 import { Avatar, Brand, Fail, IconButton } from "./parts";
 import { Setup } from "./Setup";
+import "./theme";
 import "@fontsource-variable/mona-sans/wdth.css";
 import "./styles.css";
 

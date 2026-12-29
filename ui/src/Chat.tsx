@@ -190,6 +190,15 @@ export function Chat({ f, me, onInfo }: { f: Friend; me: string; onInfo: () => v
     else if (stick.current) b.scrollTop = b.scrollHeight;
   }, [list]);
 
+  // Resizing the window, or a taller message box, keeps the newest message in view.
+  useEffect(() => {
+    const b = box.current;
+    if (!b) return;
+    const o = new ResizeObserver(() => { if (stick.current) b.scrollTop = b.scrollHeight; });
+    o.observe(b);
+    return () => o.disconnect();
+  }, [f.state]);
+
   const last = list?.filter((m) => m.author !== "note").at(-1);
   const canCall = f.online && f.state === "friend" && !inCall;
   return (

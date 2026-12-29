@@ -7,7 +7,7 @@
    6. Gaps are 8, 16 or 24 px. No shadows, gradients, glows or blur. Names are big.
    7. Things move only when something real changes: a friend comes online, a call connects, someone talks. */
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --h: 40px; --top: 88px;
   --bg: #ffffff; --side: #f3f3f3; --line: #dcdcdc; --edge: #b4b4b4;
   --ink: #111111; --on-ink: #ffffff; --quiet: #5e5e5e; --fill: #e9e9e9;
@@ -16,13 +16,15 @@
   --black: #111111; --ai: #ff7d45; --them: var(--fill);
   --theirs: 0 50% 50% 50%; --mine: 50% 50% 0 50%;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #161616; --side: #0d0d0d; --line: #333333; --edge: #5c5c5c;
-    --ink: #f4f4f4; --on-ink: #111111; --quiet: #a8a8a8; --fill: #2b2b2b;
-    --red: #ff7a7a;
-  }
+/* theme.ts sets this from Settings, or from the computer. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #161616; --side: #0d0d0d; --line: #333333; --edge: #5c5c5c;
+  --ink: #f4f4f4; --on-ink: #111111; --quiet: #a8a8a8; --fill: #2b2b2b;
+  --red: #ff7a7a;
 }
+/* No white flash while a dark computer starts the app. */
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) { --bg: #161616; } }
 * { box-sizing: border-box; margin: 0; }
 html, body, #root { height: 100%; }
 body { font: 14px/1.45 "Mona Sans Variable", system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); overflow: hidden; user-select: none; -webkit-user-select: none; }
@@ -136,7 +138,6 @@ nav { flex: 1; overflow-y: auto; margin: 8px -8px; padding-bottom: 8px; display:
 .here.top small { color: inherit; }
 .here.top .avatar { background: var(--black); color: var(--them); }
 .here.top button { border-color: var(--black); }
-.here.top button:hover:not(:disabled) { background: rgb(0 0 0 / 0.1); }
 .here.top button:not(.who):not(:disabled) { background: var(--black); color: #ffffff; }
 .here.top button:not(.who):hover:not(:disabled) { background: #3a3a3a; }
 .here.top :focus-visible { outline-color: var(--black); }
@@ -144,6 +145,9 @@ nav { flex: 1; overflow-y: auto; margin: 8px -8px; padding-bottom: 8px; display:
 .chat.empty .pair { margin-bottom: 24px; }
 .chat.empty h2 { font-size: 40px; overflow-wrap: anywhere; }
 .who { flex: 1; min-width: 0; justify-content: flex-start; border: 0; border-radius: 0 28px 28px 28px; height: 56px; padding: 0 16px 0 4px; margin-left: -4px; text-align: left; font-weight: 400; }
+/* No highlight on the name. The underline alone says it can be clicked. */
+.chat > .top .who:hover:not(:disabled) { background: none; }
+.who:hover b { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
 .who > span:last-child { min-width: 0; display: flex; flex-direction: column; }
 .who b { font-size: 26px; font-weight: 800; font-stretch: 125%; letter-spacing: -0.02em; line-height: 1.15; overflow: hidden; text-overflow: ellipsis; }
 .status { display: flex; align-items: center; gap: 6px; }
@@ -201,7 +205,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.6); }
 .segment button:first-child { border-radius: 20px 0 0 20px; margin-left: 0; }
 .segment button:last-child { border-radius: 0 20px 20px 0; }
 .segment [aria-checked="true"], .segment [aria-checked="true"]:hover:not(:disabled) { background: var(--ai); border-color: var(--ai); color: var(--black); z-index: 1; }
-.segment [aria-checked="true"]:first-child, .segment [aria-checked="true"]:first-child:hover:not(:disabled) { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
+.segment [aria-checked="true"]:first-child, .segment [aria-checked="true"]:first-child:hover:not(:disabled), .segment.plain [aria-checked="true"], .segment.plain [aria-checked="true"]:hover:not(:disabled) { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
 .ai-row { display: flex; align-items: center; gap: 8px; }
 .ai-row > span:not(.avatar) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .ais { display: flex; flex-wrap: wrap; gap: 8px; }

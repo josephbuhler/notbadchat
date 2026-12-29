@@ -121,7 +121,7 @@ try {
   await a.getByRole("radiogroup", { name: "Claude and Maya" }).getByRole("radio", { name: "Ask me first" }).click();
   await a.getByRole("radio", { name: "Ask me first", checked: true }).waitFor();
   const { key } = (await joe.api("ais"))[0];
-  await a.setViewportSize({ width: 1040, height: 940 });
+  await a.setViewportSize({ width: 1040, height: 1120 });
   await shot(a, "settings");
   await button(a, "Add an AI").click();
   await a.getByLabel("Name of the AI").fill("Codex");
@@ -187,6 +187,14 @@ try {
   await a.waitForTimeout(1200);
   await shot(a, "voice-call");
   await button(a, "End").click();
+  await a.locator(".call").waitFor({ state: "detached" });
+  await button(a, "Settings").click();
+  await a.getByRole("radio", { name: "Dark", exact: true }).click();
+  await a.setViewportSize({ width: 1040, height: 1040 });
+  await shot(a, "settings-dark");
+  await a.setViewportSize({ width: 1040, height: 700 });
+  await button(a, "Close").click();
+  await shot(a, "chat-dark");
   if (errors.length) throw errors[0];
   console.log(`${n} pages saved in ${out}`);
 } catch (e) {

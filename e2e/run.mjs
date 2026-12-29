@@ -65,6 +65,20 @@ try {
   assert.ok(Math.abs(pic.width / pic.height - 640 / 400) < 0.05, `image is squeezed: ${pic.width}x${pic.height}`);
 
   await button(a, "Settings").click();
+  // The look follows the computer until someone picks one, and the pick stays.
+  const theme = (p) => p.evaluate(() => [document.documentElement.dataset.theme, getComputedStyle(document.body).backgroundColor]);
+  assert.deepEqual([(await theme(a))[0], (await theme(b))[0]], ["light", "dark"]);
+  await a.getByRole("radio", { name: "Dark", exact: true }).click();
+  assert.deepEqual(await theme(a), ["dark", "rgb(22, 22, 22)"]);
+  await a.reload();
+  await button(a, "Settings").click();
+  assert.equal((await theme(a))[0], "dark");
+  await a.getByRole("radio", { name: "Same as computer" }).click();
+  assert.deepEqual(await theme(a), ["light", "rgb(255, 255, 255)"]);
+  await a.emulateMedia({ colorScheme: "dark" });
+  await a.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+  await a.emulateMedia({ colorScheme: "light" });
+  await a.waitForFunction(() => document.documentElement.dataset.theme === "light");
   await a.getByRole("radio", { name: "Ask me first" }).click();
   await a.getByRole("radio", { name: "Ask me first", checked: true }).waitFor();
   await button(a, "Add an AI").click();
@@ -102,6 +116,9 @@ try {
   await a.waitForTimeout(400);
   await a.screenshot({ path: join(shots, "7-chat.png") });
   await b.screenshot({ path: join(shots, "8-chat-dark.png") });
+  await a.setViewportSize({ width: 1040, height: 480 });
+  await a.waitForFunction(() => { const b = document.querySelector(".messages"); return b.scrollHeight - b.scrollTop - b.clientHeight < 2; });
+  await a.setViewportSize({ width: 1040, height: 700 });
   await b.locator(".picture").click();
   await b.locator(".lightbox img").waitFor();
   await b.keyboard.press("Escape");
