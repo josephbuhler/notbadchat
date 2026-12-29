@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { Bot, Hand, Power, Send, X, type LucideIcon } from "lucide-react";
 import type { Claude, Friend } from "./api";
 import { call } from "./api";
 
@@ -11,6 +12,13 @@ export function Avatar({ who, size = 32, online }: { who: { name: string; avatar
   );
 }
 
+/** An icon with no word beside it. The word becomes the tooltip and the name read aloud. */
+export function IconButton({ icon: I, label, ...rest }: { icon: LucideIcon; label: string } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return <button type="button" {...rest} className={`icon ${rest.className ?? ""}`} aria-label={label} title={label}><I /></button>;
+}
+
+export const Title = ({ icon: I, children }: { icon: LucideIcon; children: ReactNode }) => <h3><I />{children}</h3>;
+
 export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { ref.current?.showModal(); }, []);
@@ -19,7 +27,7 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
       <div className="dialog">
         <header>
           <h2>{title}</h2>
-          <button onClick={() => ref.current?.close()}>Close</button>
+          <IconButton icon={X} label="Close" onClick={() => ref.current?.close()} />
         </header>
         {children}
       </div>
@@ -27,12 +35,13 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
   );
 }
 
-const CHOICES: [Claude, string][] = [["off", "Off"], ["ask", "Ask me first"], ["send", "Send freely"]];
+const CHOICES: [Claude, string, LucideIcon][] = [["off", "Off", Power], ["ask", "Ask me first", Hand], ["send", "Send freely", Send]];
+export const ClaudeIcon = Bot;
 export function ClaudeChoice({ f }: { f: Friend }) {
   return (
     <div className="segment" role="radiogroup" aria-label={`Claude and ${f.name}`}>
-      {CHOICES.map(([v, label]) => (
-        <button key={v} role="radio" aria-checked={f.claude === v} onClick={() => void call("set_friend", { id: f.id, claude: v })}>{label}</button>
+      {CHOICES.map(([v, label, I]) => (
+        <button key={v} role="radio" aria-checked={f.claude === v} onClick={() => void call("set_friend", { id: f.id, claude: v })}><I />{label}</button>
       ))}
     </div>
   );

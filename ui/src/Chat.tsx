@@ -1,7 +1,8 @@
+import { Check, CheckCheck, ChevronUp, Clock, CornerUpLeft, ImagePlus, Phone, SendHorizontal, Trash2, Video, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { call, errorText, onEvent, prepareImage, type Draft, type Friend, type Message } from "./api";
 import { startCall, useCall } from "./call";
-import { Avatar, Fail } from "./parts";
+import { Avatar, ClaudeIcon, Fail, IconButton } from "./parts";
 
 const cache = new Map<string, string>();
 
@@ -39,6 +40,7 @@ function Item({ m, f, me, prev, onOpen }: { m: Message; f: Friend; me: string; p
   const [error, setError] = useState("");
   const newDay = !prev || day(prev.ts) !== day(m.ts);
   const act = (cmd: string) => call(cmd, { id: m.peer, msg: m.id }).catch((e) => setError(errorText(e)));
+  const Mark = m.state === "waiting" ? Clock : CheckCheck;
   const status = m.state === "waiting" ? (f.online ? "Sending" : `Waiting for ${f.name}`) : m.state === "delivered" ? "Delivered" : "";
   return (
     <>
@@ -47,17 +49,17 @@ function Item({ m, f, me, prev, onOpen }: { m: Message; f: Friend; me: string; p
         <div className="day">{m.text} · {time(m.ts)}</div>
       ) : (
         <div className={`msg ${m.out ? "out" : "in"} by-${m.author}`}>
-          {m.author === "claude" && <strong>Claude · for {m.out ? me : f.name}</strong>}
-          {m.to_claude && <strong>To Claude</strong>}
+          {m.author === "claude" && <strong><ClaudeIcon />Claude · for {m.out ? me : f.name}</strong>}
+          {m.to_claude && <strong><CornerUpLeft />To Claude</strong>}
           {m.image && <Picture m={m} onOpen={onOpen} />}
           {m.text && <div className="bubble">{m.text}</div>}
           {m.state === "approval" ? (
             <div className="row">
-              <button className="main" onClick={() => void act("approve")}>Send it</button>
-              <button onClick={() => void act("discard")}>Discard</button>
+              <button className="main" onClick={() => void act("approve")}><Check />Send it</button>
+              <button onClick={() => void act("discard")}><Trash2 />Discard</button>
             </div>
           ) : (
-            <small>{time(m.ts)}{status && ` · ${status}`}</small>
+            <small className="stamp">{time(m.ts)}{status && <> · {status}<Mark /></>}</small>
           )}
           <Fail text={error} />
         </div>
@@ -122,21 +124,21 @@ function Composer({ f, replyToClaude }: { f: Friend; replyToClaude: string }) {
   return (
     <footer className={drag ? "composer drag" : "composer"}>
       <Fail text={error} />
-      {toClaude && <div className="chip"><span>Replying to {f.name}'s Claude</span><button onClick={() => setSkip(replyToClaude)}>Reply to {f.name} instead</button></div>}
+      {toClaude && <div className="chip"><span><ClaudeIcon />Replying to {f.name}'s Claude</span><button onClick={() => setSkip(replyToClaude)}>Reply to {f.name} instead</button></div>}
       {image && (
         <div className="preview">
           <img src={image.url} alt="" />
           <span className="grow">{image.name}</span>
-          <button onClick={() => { URL.revokeObjectURL(image.url); setImage(null); }}>Remove</button>
+          <IconButton icon={X} label="Remove image" onClick={() => { URL.revokeObjectURL(image.url); setImage(null); }} />
         </div>
       )}
       <div className="row end">
-        <label className="button">Image<input type="file" accept="image/*" hidden onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ""; }} /></label>
+        <label className="button icon" title="Add an image"><ImagePlus /><input type="file" aria-label="Add an image" accept="image/*" hidden onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ""; }} /></label>
         <textarea ref={area} rows={1} className="grow" aria-label={`Message ${f.name}`} placeholder={drag ? "Drop the image here" : `Message ${f.name}`} value={text} maxLength={20000} autoFocus
           onChange={(e) => setText(e.target.value)}
           onPaste={(e) => { const file = [...e.clipboardData.files].find((x) => x.type.startsWith("image/")); if (file) { e.preventDefault(); void pick(file); } }}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
-        <button className="main" disabled={busy || (!text.trim() && !image)} onClick={() => void send()}>Send</button>
+        <button className="main" disabled={busy || (!text.trim() && !image)} onClick={() => void send()}><SendHorizontal />Send</button>
       </div>
     </footer>
   );
@@ -184,13 +186,13 @@ export function Chat({ f, me, onInfo }: { f: Friend; me: string; onInfo: () => v
             <small className="status"><i className={f.online ? "dot on" : "dot"} />{f.online ? (f.direct === false ? "Online · through a relay" : f.direct ? "Online · direct connection" : "Online") : "Offline"}</small>
           </span>
         </button>
-        <button disabled={!canCall} onClick={() => void startCall(f.id, false)}>Voice</button>
-        <button disabled={!canCall} onClick={() => void startCall(f.id, true)}>Video</button>
+        <button disabled={!canCall} onClick={() => void startCall(f.id, false)}><Phone />Voice</button>
+        <button disabled={!canCall} onClick={() => void startCall(f.id, true)}><Video />Video</button>
       </header>
       {f.state === "friend" ? (
         <>
           <div className="messages" ref={box} onScroll={(e) => { const b = e.currentTarget; stick.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80; }}>
-            {list && list.length >= count && <button className="earlier" onClick={() => { oldHeight.current = box.current!.scrollHeight; setCount(count + 100); }}>Show earlier messages</button>}
+            {list && list.length >= count && <button className="earlier" onClick={() => { oldHeight.current = box.current!.scrollHeight; setCount(count + 100); }}><ChevronUp />Show earlier messages</button>}
             {list?.length === 0 && <p className="hint">Say hello to {f.name}.</p>}
             {list?.map((m, i) => <Item key={m.id} m={m} f={f} me={me} prev={list[i - 1]} onOpen={(url, name) => setOpen({ url, name })} />)}
             <Fail text={error} />
@@ -203,7 +205,7 @@ export function Chat({ f, me, onInfo }: { f: Friend; me: string; onInfo: () => v
       {open && (
         <dialog className="lightbox" ref={(d) => { if (d && !d.open) d.showModal(); }} onClose={() => setOpen(null)} onClick={(e) => e.currentTarget.close()} aria-label={open.name}>
           <img src={open.url} alt={open.name} />
-          <button autoFocus>Close</button>
+          <button autoFocus><X />Close</button>
         </dialog>
       )}
     </section>

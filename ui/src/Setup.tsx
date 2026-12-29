@@ -1,3 +1,4 @@
+import { ArrowLeft, Camera, FileUp, History, MessageCircle, RotateCcw } from "lucide-react";
 import { useState } from "react";
 import { call, errorText, prepareAvatar, toBase64, type Profile } from "./api";
 import { Avatar, Fail } from "./parts";
@@ -18,7 +19,7 @@ export function ProfileForm({ start, button, onSave }: { start: Profile; button:
       <div className="row">
         <Avatar who={p} size={40} />
         <label className="button grow">
-          {p.avatar ? "Change photo" : "Add a photo (optional)"}
+          <Camera />{p.avatar ? "Change photo" : "Add a photo (optional)"}
           <input type="file" accept="image/*" hidden onChange={async (e) => {
             const f = e.target.files?.[0];
             if (f) try { setP({ ...p, avatar: await prepareAvatar(f) }); } catch (e) { setError(errorText(e)); }
@@ -50,21 +51,21 @@ export function Setup({ onDone }: { onDone: () => void }) {
   return (
     <main className="setup">
       <div className="card stack">
-        <h1>GoodChat</h1>
+        <h1 className="brand"><span><MessageCircle /></span>GoodChat</h1>
         {restoring ? (
           <form className="stack" onSubmit={restore}>
             <p>Bring back your friends and history. Use one computer at a time for the same account.</p>
-            <label className="button">{file ? file.name : "Choose the backup file"}<input type="file" hidden onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>
+            <label className="button"><FileUp />{file ? file.name : "Choose the backup file"}<input type="file" hidden onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>
             <input type="password" aria-label="Backup password" placeholder="Backup password" value={pass} onChange={(e) => setPass(e.target.value)} />
             <Fail text={error} />
-            <button className="main" disabled={busy || !file || !pass}>{busy ? "Restoring" : "Restore"}</button>
-            <button type="button" onClick={() => setRestoring(false)}>Back</button>
+            <button className="main" disabled={busy || !file || !pass}><RotateCcw />{busy ? "Restoring" : "Restore"}</button>
+            <button type="button" onClick={() => setRestoring(false)}><ArrowLeft />Back</button>
           </form>
         ) : (
           <>
             <p>No password, no account. Everything stays on this computer.</p>
             <ProfileForm start={{ name: "", email: "", avatar: "" }} button="Start chatting" onSave={async (p) => { await call("setup", p); onDone(); }} />
-            <button onClick={() => setRestoring(true)}>Restore from a backup</button>
+            <button onClick={() => setRestoring(true)}><History />Restore from a backup</button>
           </>
         )}
       </div>

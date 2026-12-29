@@ -1,0 +1,180 @@
+// Screenshots every page of the real app, for looking at the design.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { button, host, launch, png } from "./lib.mjs";
+
+const out = process.env.SHOTS ?? join(tmpdir(), "goodchat-preview");
+mkdirSync(out, { recursive: true });
+
+/** A drawn figure for the camera, so no real person is in the preview. */
+function camera(file, back, shirt, skin, hair) {
+  const [w, h] = [640, 400], frames = [];
+  const yuv = ([r, g, b]) => [0.299 * r + 0.587 * g + 0.114 * b, 128 - 0.169 * r - 0.331 * g + 0.5 * b, 128 + 0.5 * r - 0.419 * g - 0.081 * b];
+  for (let f = 0; f < 20; f++) {
+    const dx = Math.sin((f / 20) * 2 * Math.PI) * 6;
+    const at = (x, y) => {
+      const e = (cx, cy, rx, ry) => ((x - cx - dx) / rx) ** 2 + ((y - cy) / ry) ** 2 < 1;
+      if (e(298, 178, 7, 9) || e(342, 178, 7, 9)) return [50, 40, 40];
+      if (e(320, 214, 20, 9) && y > 214) return [170, 70, 70];
+      if (e(320, 192, 62, 72) && y > 142) return skin;
+      if (e(320, 172, 78, 84)) return hair;
+      if (e(320, 262, 26, 40)) return skin;
+      if (e(320, 400, 150, 124)) return shirt;
+      return back.map((c) => c - y / 8);
+    };
+    const [Y, U, V] = [Buffer.alloc(w * h), Buffer.alloc((w * h) / 4), Buffer.alloc((w * h) / 4)];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const c = yuv(at(x, y));
+      Y[y * w + x] = c[0];
+      if (!(x % 2) && !(y % 2)) { U[(y / 2) * (w / 2) + x / 2] = c[1]; V[(y / 2) * (w / 2) + x / 2] = c[2]; }
+    }
+    frames.push(Buffer.from("FRAME\n"), Y, U, V);
+  }
+  writeFileSync(file, Buffer.concat([Buffer.from(`YUV4MPEG2 W${w} H${h} F20:1 Ip A1:1 C420jpeg\n`), ...frames]));
+  return file;
+}
+
+const cams = [
+  camera(join(tmpdir(), "cam-a.y4m"), [205, 215, 225], [60, 110, 180], [225, 180, 150], [70, 50, 40]),
+  camera(join(tmpdir(), "cam-b.y4m"), [235, 215, 195], [190, 90, 70], [190, 140, 105], [35, 28, 30]),
+];
+const [joe, maya, sam, priya] = await Promise.all([4811, 4812, 4813, 4814].map(host));
+const browsers = await Promise.all(cams.map(launch));
+const errors = [];
+let n = 0;
+const shot = async (p, name) => {
+  await p.waitForTimeout(250);
+  await p.screenshot({ path: join(out, `${String(++n).padStart(2, "0")}-${name}.png`) });
+};
+async function page(b, h, colorScheme = "light") {
+  const p = await (await b.newContext({ viewport: { width: 1040, height: 700 }, deviceScaleFactor: 1.5, colorScheme })).newPage();
+  p.setDefaultTimeout(15000);
+  p.on("pageerror", (e) => errors.push(e));
+  await p.goto(h.url);
+  return p;
+}
+const until = async (f) => { for (let i = 0; i < 450; i++) { const v = await f(); if (v) return v; await new Promise((r) => setTimeout(r, 100)); } throw new Error("timed out"); };
+async function befriend(a, b) {
+  const { link } = await a.api("invite");
+  const { id } = await b.api("add_friend", { link });
+  const req = await until(async () => (await a.api("friends")).find((f) => f.state === "pending_in"));
+  return { theirs: id, mine: req.id };
+}
+const online = (h, id) => until(async () => (await h.api("friends")).find((f) => f.id === id && f.online && f.state === "friend"));
+
+try {
+  const a = await page(browsers[0], joe);
+  await a.getByLabel("Your name").fill("Joseph");
+  await a.getByLabel("Your email").fill("joseph@example.com");
+  await shot(a, "setup");
+  await button(a, "Restore from a backup").click();
+  await shot(a, "restore");
+  await button(a, "Back").click();
+  await a.getByLabel("Your name").fill("Joseph");
+  await a.getByLabel("Your email").fill("joseph@example.com");
+  await button(a, "Start chatting").click();
+  await a.getByText("Welcome, Joseph").waitFor();
+  await shot(a, "welcome");
+  await button(a, "Add a friend").first().click();
+  await a.waitForFunction(() => document.querySelector('[aria-label="Your invite link"]').value.startsWith("goodchat://"));
+  await shot(a, "add-friend");
+  await button(a, "Close").click();
+
+  for (const [h, name] of [[maya, "Maya"], [sam, "Sam"], [priya, "Priya"]]) await h.api("setup", { name, email: `${name.toLowerCase()}@example.com`, avatar: "" });
+  const s = await befriend(joe, sam);
+  await joe.api("accept_friend", { id: s.mine });
+  await online(sam, s.theirs);
+  await sam.api("send", { id: s.theirs, text: "Movie night soon?" });
+  await until(async () => (await joe.api("messages", { id: s.mine })).length);
+  await joe.api("mark_read", { id: s.mine });
+  // Killed, not closed, so it takes a while before Joseph sees Sam as offline.
+  sam.kill();
+  const m = await befriend(joe, maya);
+  await joe.api("accept_friend", { id: m.mine });
+  await online(maya, m.theirs);
+  await befriend(joe, priya);
+  await a.getByText("Priya wants to be friends").waitFor();
+  await a.locator("nav .person", { hasText: "Maya" }).click();
+  await maya.api("send", { id: m.theirs, text: "Are we still on for Friday?" });
+  await a.locator(".messages").getByText("Friday").waitFor();
+  await shot(a, "friend-request");
+  await button(a, "Accept").click();
+  await a.locator("nav .person", { hasText: "Priya" }).waitFor();
+  const p = (await joe.api("friends")).find((f) => f.name === "Priya");
+  const pj = (await priya.api("friends"))[0];
+  await online(priya, pj.id);
+  await a.locator("nav .person", { hasText: "Maya" }).click();
+  await priya.api("send", { id: pj.id, text: "Hey Joseph!" });
+  await priya.api("send", { id: pj.id, text: "Got a minute later?" });
+  await until(async () => (await joe.api("friends")).find((f) => f.id === s.mine && !f.online));
+  await joe.api("send", { id: s.mine, text: "Yes! Saturday works for me" });
+
+  await a.locator('footer input[type="file"]').setInputFiles({ name: "beach.png", mimeType: "image/png", buffer: png(640, 400) });
+  await a.getByLabel("Message Maya").fill("Yes! Here is the spot");
+  await a.getByText("beach.png").waitFor();
+  await shot(a, "image-preview");
+  await button(a, "Send").click();
+  await a.getByText("Delivered").waitFor();
+
+  await button(a, "Settings").click();
+  await a.getByRole("radiogroup", { name: "Claude and Maya" }).getByRole("radio", { name: "Ask me first" }).click();
+  await a.getByRole("radio", { name: "Ask me first", checked: true }).waitFor();
+  await a.setViewportSize({ width: 1040, height: 940 });
+  await shot(a, "settings");
+  await a.setViewportSize({ width: 1040, height: 700 });
+  await button(a, "Close").click();
+  joe.cli("send", "--to", "maya", "Hi Maya, Claude here. Is Friday at 7 still good for you?");
+  await button(a, "Send it").waitFor();
+  await shot(a, "claude-approval");
+  await button(a, "Send it").click();
+  await until(async () => (await maya.api("messages", { id: m.theirs })).length === 3);
+  const b = await page(browsers[1], maya, "dark");
+  await b.getByText("Replying to Joseph's Claude").waitFor();
+  await b.locator(".picture img").waitFor();
+  await b.getByLabel("Message Joseph").fill("7 is perfect");
+  await shot(b, "reply-to-claude-dark");
+  await b.keyboard.press("Enter");
+  await a.locator(".messages").getByText("7 is perfect").waitFor();
+  await shot(a, "chat");
+  await a.locator(".picture").click();
+  await a.locator(".lightbox img").waitFor();
+  await shot(a, "image-open");
+  await a.keyboard.press("Escape");
+  await a.getByLabel("Search messages").fill("friday");
+  await a.locator(".hits .person").first().waitFor();
+  await shot(a, "search");
+  await a.getByLabel("Search messages").fill("");
+  await a.getByRole("button", { name: "About Maya" }).click();
+  await shot(a, "friend-info");
+  await button(a, "Close").click();
+  await a.locator("nav .person", { hasText: "Sam" }).click();
+  await a.getByText("Waiting for Sam").waitFor();
+  await shot(a, "offline-friend");
+  await a.locator("nav .person", { hasText: "Maya" }).click();
+
+  await button(a, "Video").click();
+  await button(b, "Answer").waitFor();
+  await shot(a, "calling");
+  await shot(b, "incoming-call");
+  await button(b, "Answer").click();
+  for (const x of [a, b]) await x.waitForFunction(() => { const v = document.querySelector("video.theirs"); return v?.videoWidth > 0 && v.currentTime > 1; });
+  await a.waitForTimeout(2500);
+  await shot(a, "video-call");
+  await button(a, "End").click();
+  await b.locator(".call").waitFor({ state: "detached" });
+  await button(b, "Voice").click();
+  await button(a, "Answer").click();
+  await a.locator(".caller", { hasText: /\d:\d\d/ }).waitFor();
+  await a.waitForTimeout(1200);
+  await shot(a, "voice-call");
+  await button(a, "End").click();
+  if (errors.length) throw errors[0];
+  console.log(`${n} pages saved in ${out}`);
+} catch (e) {
+  process.exitCode = 1;
+  console.error(e);
+} finally {
+  await Promise.all(browsers.map((x) => x.close()));
+  [joe, maya, sam, priya].forEach((h) => h.remove());
+}

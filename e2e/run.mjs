@@ -1,46 +1,21 @@
 // Two real GoodChat cores, two real browser windows, one real WebRTC call.
-import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deflateSync, crc32 } from "node:zlib";
 import assert from "node:assert/strict";
-import { chromium } from "playwright-core";
+import { button, host, launch, png } from "./lib.mjs";
 
 const shots = process.env.SHOTS ?? join(tmpdir(), "goodchat-shots");
 mkdirSync(shots, { recursive: true });
-const dirs = [0, 1].map(() => mkdtempSync(join(tmpdir(), "goodchat-")));
-const ports = [4801, 4802];
-const hosts = dirs.map((d, i) => spawn("target/debug/goodchat-devhost", [ports[i], d, "dist"], { stdio: "inherit" }));
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME ?? "/usr/bin/google-chrome",
-  args: ["--no-sandbox", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--disable-features=WebRtcHideLocalIpsWithMdns"],
-});
-
-function png(w, h) {
-  const raw = Buffer.alloc((w * 3 + 1) * h);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const hill = y > h * 0.55 + Math.sin(x / 40) * 24;
-    raw.set(hill ? [70, 140, 90] : [120 + y / 3, 180, 230], y * (w * 3 + 1) + 1 + x * 3);
-  }
-  const chunk = (t, d) => {
-    const b = Buffer.concat([Buffer.from(t), d]), o = Buffer.alloc(d.length + 12);
-    o.writeUInt32BE(d.length); b.copy(o, 4); o.writeUInt32BE(crc32(b), d.length + 8);
-    return o;
-  };
-  const head = Buffer.alloc(13);
-  head.writeUInt32BE(w); head.writeUInt32BE(h, 4); head.set([8, 2], 8);
-  return Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), chunk("IHDR", head), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
-}
+const hosts = await Promise.all([host(4801), host(4802)]);
+const browser = await launch();
 
 async function person(i, name, colorScheme) {
   const ctx = await browser.newContext({ viewport: { width: 1040, height: 700 }, colorScheme });
   const p = await ctx.newPage();
   p.setDefaultTimeout(15000);
   p.on("pageerror", (e) => { console.error(name, e); process.exitCode = 1; });
-  for (let n = 0; ; n++) {
-    try { await p.goto(`http://127.0.0.1:${ports[i]}`); break; } catch (e) { if (n > 50) throw e; await new Promise((r) => setTimeout(r, 100)); }
-  }
+  await p.goto(hosts[i].url);
   if (i === 0) await p.screenshot({ path: join(shots, "1-setup.png") });
   await p.getByLabel("Your name").fill(name);
   await p.getByLabel("Your email").fill(`${name.toLowerCase()}@example.com`);
@@ -48,8 +23,7 @@ async function person(i, name, colorScheme) {
   await p.getByText(`Welcome, ${name}`).waitFor();
   return p;
 }
-const button = (p, name) => p.getByRole("button", { name, exact: true });
-const cli = (...a) => execFileSync("target/debug/goodchat", a, { env: { ...process.env, GOODCHAT_DIR: dirs[0] }, encoding: "utf8" });
+const cli = hosts[0].cli;
 const playing = (p) => p.waitForFunction(() => { const v = document.querySelector("video.theirs"); return v && v.videoWidth > 0 && v.currentTime > 0.5; });
 
 try {
@@ -160,6 +134,5 @@ try {
   for (const c of browser.contexts()) for (const p of c.pages()) await p.screenshot({ path: join(shots, `fail-${n++}.png`) });
 } finally {
   await browser.close();
-  hosts.forEach((h) => h.kill());
-  dirs.forEach((d) => rmSync(d, { recursive: true, force: true }));
+  hosts.forEach((h) => h.remove());
 }

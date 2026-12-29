@@ -1,3 +1,4 @@
+import { Check, MessageCircle, Search as SearchIcon, Settings as Gear, UserPlus, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { call, errorText, onEvent, type Friend, type Message, type Profile } from "./api";
@@ -5,7 +6,7 @@ import { onSignal } from "./call";
 import { CallScreen } from "./CallScreen";
 import { Chat } from "./Chat";
 import { AddFriend, FriendInfo, Settings } from "./Dialogs";
-import { Avatar, Fail } from "./parts";
+import { Avatar, Fail, IconButton } from "./parts";
 import { Setup } from "./Setup";
 import "./styles.css";
 
@@ -29,7 +30,7 @@ function Search({ friends, onOpen }: { friends: Friend[]; onOpen: (id: string) =
   const name = (id: string) => friends.find((f) => f.id === id)?.name ?? "";
   return (
     <>
-      <input type="search" aria-label="Search messages" placeholder="Search messages" value={q} onChange={(e) => setQ(e.target.value)} />
+      <label className="search"><SearchIcon /><input type="search" aria-label="Search messages" placeholder="Search messages" value={q} onChange={(e) => setQ(e.target.value)} /></label>
       {q.trim() && (
         <div className="hits">
           {hits.map((m) => (
@@ -68,7 +69,7 @@ function Main({ me, reload }: { me: Profile; reload: () => void }) {
   return (
     <main className="app">
       <aside>
-        <header className="top"><h1>GoodChat</h1><button onClick={() => setDialog("settings")}>Settings</button></header>
+        <header className="top"><h1 className="brand"><span><MessageCircle /></span>GoodChat</h1><IconButton icon={Gear} label="Settings" onClick={() => setDialog("settings")} /></header>
         <Search friends={friends} onOpen={setCurrent} />
         <nav aria-label="Friends">
           {requests.map((r) => (
@@ -76,8 +77,8 @@ function Main({ me, reload }: { me: Profile; reload: () => void }) {
               <b>{r.name} wants to be friends</b>
               <small>{r.email}. Accept only if you sent them your link.</small>
               <div className="row">
-                <button className="main" onClick={() => void call("accept_friend", { id: r.id }).then(() => setCurrent(r.id))}>Accept</button>
-                <button onClick={() => void call("remove_friend", { id: r.id })}>Decline</button>
+                <button className="main" onClick={() => void call("accept_friend", { id: r.id }).then(() => setCurrent(r.id))}><Check />Accept</button>
+                <button onClick={() => void call("remove_friend", { id: r.id })}><X />Decline</button>
               </div>
             </div>
           ))}
@@ -89,13 +90,13 @@ function Main({ me, reload }: { me: Profile; reload: () => void }) {
             </button>
           ))}
         </nav>
-        <button className="add" onClick={() => setDialog("add")}>Add a friend</button>
+        <button className="add" onClick={() => setDialog("add")}><UserPlus />Add a friend</button>
       </aside>
       {f ? <Chat key={f.id} f={f} me={me.name} onInfo={() => setDialog("info")} /> : (
         <section className="chat empty">
           <h2>Welcome, {me.name}</h2>
           <p>Send a friend your invite link to start.</p>
-          <button className="main" onClick={() => setDialog("add")}>Add a friend</button>
+          <button className="main" onClick={() => setDialog("add")}><UserPlus />Add a friend</button>
         </section>
       )}
       {dialog === "add" && <AddFriend onClose={() => setDialog("")} onAdded={(id) => { setCurrent(id); setDialog(""); }} />}

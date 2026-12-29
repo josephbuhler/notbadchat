@@ -8,10 +8,12 @@
     "cli": "node scripts/sidecar.mjs",
     "dev": "npm run cli && tauri dev",
     "app": "npm run cli && tauri build",
-    "e2e": "node e2e/run.mjs"
+    "e2e": "node e2e/run.mjs",
+    "preview": "node e2e/preview.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
+    "lucide-react": "^1.96.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

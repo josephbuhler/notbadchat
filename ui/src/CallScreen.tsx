@@ -1,3 +1,4 @@
+import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Friend } from "./api";
 import { acceptCall, endCall, toggle, useCall } from "./call";
@@ -39,16 +40,16 @@ export function CallScreen({ friends }: { friends: Friend[] }) {
       <div className="controls">
         {c.phase === "ringing" ? (
           <>
-            <button className="main" autoFocus onClick={() => void acceptCall()}>Answer</button>
-            <button className="danger" onClick={endCall}>Decline</button>
+            <button className="main" autoFocus onClick={() => void acceptCall()}>{c.video ? <Video /> : <Phone />}Answer</button>
+            <button className="danger" onClick={endCall}><PhoneOff />Decline</button>
           </>
         ) : c.phase === "ended" ? (
-          <button onClick={endCall}>Close</button>
+          <button onClick={endCall}><X />Close</button>
         ) : (
           <>
-            <button disabled={!c.local} aria-pressed={c.muted} onClick={() => toggle("muted")}>{c.muted ? "Unmute" : "Mute"}</button>
-            {c.hasCamera && <button aria-pressed={c.cameraOff} onClick={() => toggle("cameraOff")}>{c.cameraOff ? "Turn camera on" : "Turn camera off"}</button>}
-            <button className="danger" onClick={endCall}>{c.phase === "calling" ? "Cancel" : "End"}</button>
+            <button disabled={!c.local} aria-pressed={c.muted} onClick={() => toggle("muted")}>{c.muted ? <MicOff /> : <Mic />}{c.muted ? "Unmute" : "Mute"}</button>
+            {c.hasCamera && <button aria-pressed={c.cameraOff} onClick={() => toggle("cameraOff")}>{c.cameraOff ? <VideoOff /> : <Video />}{c.cameraOff ? "Turn camera on" : "Turn camera off"}</button>}
+            <button className="danger" onClick={endCall}><PhoneOff />{c.phase === "calling" ? "Cancel" : "End"}</button>
           </>
         )}
       </div>
