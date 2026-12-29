@@ -1,6 +1,10 @@
 name: Real machines
 # A Mac and a Windows ARM PC install the packaged app, find each other over the internet, chat and call.
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      mac: { description: Kind of Mac, default: macos-latest }
+run-name: Real machines (${{ inputs.mac }})
 permissions:
   contents: read
   actions: read
@@ -11,7 +15,7 @@ defaults:
   run: { shell: bash }
 jobs:
   mac:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.mac }}
     timeout-minutes: 90
     env: { SELFTEST_NAME: Mac }
     steps:
@@ -24,7 +28,7 @@ jobs:
       - name: The released app, as a friend would download it
         run: |
           sw_vers
-          gh release download --pattern '*aarch64.dmg' --dir dl "$(gh release list --limit 1 --json tagName --jq '.[0].tagName')"
+          gh release download --pattern "*_$(uname -m | sed 's/arm64/aarch64/;s/x86_64/x64/').dmg" --dir dl "$(gh release list --limit 1 --json tagName --jq '.[0].tagName')"
           xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;$(uuidgen)" dl/*.dmg
           hdiutil attach -nobrowse -mountpoint /tmp/dmg dl/*.dmg
           ls -la /tmp/dmg
