@@ -3,10 +3,11 @@ use crate::{
     crypto,
     net::{self, ALPN, MAX_IMAGE, MAX_TEXT, Peer, Wire, WireMsg},
     store::{Ai, AiLabel, AiSend, Author, Body, Friend, FriendState, ImageInfo, Message, MsgState, Profile, Store},
+    tunnel::Tunnel,
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::{Engine, engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD as B64URL}};
-use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey, endpoint::presets};
+use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey, endpoint::{Connection, presets}};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
@@ -48,6 +49,7 @@ pub struct Inner {
     editing: Mutex<()>,
     sending: Mutex<HashMap<(String, String), (usize, Instant)>>,
     dials: Mutex<HashMap<String, (u32, Instant)>>,
+    tunnel: Mutex<Option<Tunnel>>,
     events: broadcast::Sender<Value>,
 }
 
@@ -154,6 +156,15 @@ impl Inner {
     }
     fn peer(&self, id: &str) -> Option<Peer> {
         lock(&self.peers).get(id).and_then(|v| v.last().cloned())
+    }
+    pub fn connection(&self, id: &str) -> Option<Connection> {
+        self.peer(id).map(|p| p.conn)
+    }
+    pub fn with_tunnel<T>(&self, f: impl FnOnce(&mut Option<Tunnel>) -> T) -> T {
+        f(&mut lock(&self.tunnel))
+    }
+    pub fn set_tunnel(&self, t: Option<Tunnel>) {
+        *lock(&self.tunnel) = t;
     }
     pub fn drop_peer(&self, id: &str, stable: usize) {
         let mut p = lock(&self.peers);
@@ -415,6 +426,7 @@ impl Node {
             editing: Default::default(),
             sending: Default::default(),
             dials: Default::default(),
+            tunnel: Default::default(),
             events: broadcast::channel(1024).0,
             opts,
         }));
@@ -797,6 +809,16 @@ impl Node {
                 let f = i.need_friend(&id()?)?;
                 let p = i.peer(&f.id).with_context(|| format!("{} is offline", f.profile.name))?;
                 let _ = p.tx.send(Wire::Signal { call: arg(&a, "call")?, kind: arg(&a, "kind")?, data: a["data"].clone() });
+                Value::Null
+            }
+            // One call at a time, so a new way through replaces the last one.
+            "open_tunnel" => {
+                let f = i.need_friend(&id()?)?;
+                let addr = i.open_tunnel(&f.id, &arg::<String>(&a, "call")?).await?;
+                json!({"ip": addr.ip(), "port": addr.port()})
+            }
+            "close_tunnel" => {
+                i.close_tunnel(&arg::<String>(&a, "call")?);
                 Value::Null
             }
             "note" => {

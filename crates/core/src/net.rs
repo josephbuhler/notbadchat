@@ -118,6 +118,7 @@ pub async fn run(inner: Arc<Inner>, conn: Connection) {
         })
     };
 
+    let calls = tokio::spawn(inner.clone().carry_calls(id.clone(), conn.clone()));
     let greeted = Arc::new(tokio::sync::Notify::new());
     let guard = {
         let (greeted, conn) = (greeted.clone(), conn.clone());
@@ -162,6 +163,7 @@ pub async fn run(inner: Arc<Inner>, conn: Connection) {
     }
     guard.abort();
     writer.abort();
+    calls.abort();
     inner.drop_peer(&id, conn.stable_id());
 }
 

@@ -9,6 +9,7 @@ export interface CallView {
 }
 
 const ICE: RTCConfiguration = {
+  bundlePolicy: "max-bundle",
   iceServers: [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }],
 };
 const RING_FOR = 45_000;
@@ -58,6 +59,16 @@ function clean() {
   if (pc) { pc.onconnectionstatechange = null; pc.ontrack = null; pc.close(); pc = null; }
   view?.local?.getTracks().forEach((t) => t.stop());
   offer = null;
+  if (view) void call("close_tunnel", { call: view.id }).catch(() => {});
+}
+
+/** Adds the way through our own connection to the friend, for homes with no direct path. It ranks last, so a direct path wins. */
+async function addTunnel(p: RTCPeerConnection, peer: string, id: string) {
+  try {
+    const { ip, port } = await call<{ ip: string; port: number }>("open_tunnel", { id: peer, call: id });
+    if (view?.id !== id) return void call("close_tunnel", { call: id });
+    await p.addIceCandidate({ candidate: `candidate:1 1 udp 1 ${ip} ${port} typ host`, sdpMLineIndex: 0 });
+  } catch { /* The direct ways may still work. */ }
 }
 
 /** Reads the current phase afresh, since it can change during any await. */
@@ -118,7 +129,7 @@ function connection(id: string, local: MediaStream) {
 }
 
 function noPath() {
-  finish("No direct path between your networks. Try another Wi-Fi or a phone hotspot. Chat still works.", `The ${kindName(view!)} could not connect`);
+  finish("The call could not get through. Check the internet on both sides, then try again.", `The ${kindName(view!)} could not connect`);
 }
 
 function connectBy(id: string) {
@@ -188,6 +199,7 @@ export async function acceptCall() {
     const p = (pc = connection(id, local));
     await p.setRemoteDescription({ type: "offer", sdp });
     await p.setLocalDescription(await p.createAnswer());
+    void addTunnel(p, view.peer, id);
     const answer = await gathered(p);
     if (view?.id !== id) return;
     await signal("answer", { sdp: answer });
@@ -239,7 +251,7 @@ export async function onSignal(e: Extract<AppEvent, { type: "signal" }>) {
     stopRing();
     set({ phase: "connecting" });
     connectBy(e.call);
-    try { await pc.setRemoteDescription({ type: "answer", sdp: String(e.data?.sdp) }); } catch { noPath(); }
+    try { await pc.setRemoteDescription({ type: "answer", sdp: String(e.data?.sdp) }); await addTunnel(pc, e.peer, e.call); } catch { noPath(); }
   } else if (e.kind === "end") {
     const v = view;
     if (v.since) return finish("Call ended", lasted(v));

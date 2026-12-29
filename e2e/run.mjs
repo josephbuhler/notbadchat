@@ -12,6 +12,13 @@ const browser = await launch();
 
 async function person(i, name, colorScheme) {
   const ctx = await browser.newContext({ viewport: { width: 1040, height: 700 }, colorScheme });
+  // With noDirect on, this side is never told the other's addresses, as if no direct path existed.
+  await ctx.addInitScript(() => {
+    const set = RTCPeerConnection.prototype.setRemoteDescription;
+    RTCPeerConnection.prototype.setRemoteDescription = function (d) {
+      return set.call(this, window.noDirect ? { type: d.type, sdp: d.sdp.replace(/a=candidate:.*\r\n/g, "") } : d);
+    };
+  });
   const p = await ctx.newPage();
   p.setDefaultTimeout(15000);
   p.on("pageerror", (e) => { console.error(name, e); process.exitCode = 1; });
@@ -151,6 +158,17 @@ try {
   await a.screenshot({ path: join(shots, "12-voice.png") });
   await button(a, "End").click();
   await a.locator(".call").waitFor({ state: "detached" });
+
+  // No direct path: the call goes over the same connection as chat.
+  for (const p of [a, b]) await p.evaluate(() => { window.noDirect = true; });
+  await button(a, "Video").click();
+  await button(b, "Answer").click();
+  await Promise.all([playing(a), playing(b)]);
+  await a.waitForTimeout(2000);
+  const size = (p) => p.evaluate(() => { const v = document.querySelector("video.theirs"); return `${v.videoWidth}x${v.videoHeight} at ${v.currentTime.toFixed(1)}s, ${v.getVideoPlaybackQuality().totalVideoFrames} frames`; });
+  console.log("Call without a direct path:", await size(a), "|", await size(b));
+  await button(a, "End").click();
+  await b.locator(".call").waitFor({ state: "detached" });
 
   await a.getByLabel("Search messages").fill("perfect");
   await a.locator(".hits").getByText("7 is perfect").waitFor();

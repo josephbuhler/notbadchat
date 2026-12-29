@@ -274,3 +274,41 @@ async fn a_friends_greeting_does_not_undo_a_setting() {
     }
     greet.await.unwrap().close().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_can_travel_over_the_chat_connection() {
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (a, b) = (person(da.path(), "Ann").await, person(db.path(), "Bob").await);
+    let (a_id, b_id) = befriend(&a, &b).await;
+    let open = |v: Value| -> std::net::SocketAddr { format!("{}:{}", v["ip"].as_str().unwrap(), v["port"]).parse().unwrap() };
+    let ta = open(call(&a, "open_tunnel", json!({"id": b_id, "call": "c1"})).await);
+    let tb = open(call(&b, "open_tunnel", json!({"id": a_id, "call": "c1"})).await);
+    let ea = tokio::net::UdpSocket::bind((ta.ip(), 0)).await.unwrap();
+    let eb = tokio::net::UdpSocket::bind((tb.ip(), 0)).await.unwrap();
+    // Bigger than one packet on the connection can hold, as video packets are.
+    let big: Vec<u8> = (0..1400u32).map(|n| n as u8).collect();
+    let arrives = |from: &'static str| {
+        let (ea, eb, big) = (&ea, &eb, &big);
+        async move {
+            let (s, st, r, rt) = if from == "a" { (ea, ta, eb, tb) } else { (eb, tb, ea, ta) };
+            let mut buf = [0u8; 2000];
+            for _ in 0..50 {
+                r.send_to(b"hello", rt).await.unwrap();
+                s.send_to(big, st).await.unwrap();
+                while let Ok(Ok((n, at))) = tokio::time::timeout(Duration::from_millis(100), r.recv_from(&mut buf)).await {
+                    assert_eq!(at, rt, "it must seem to come from the address the engine was given");
+                    if buf[..n] == big[..] {
+                        return true;
+                    }
+                }
+            }
+            false
+        }
+    };
+    assert!(arrives("a").await && arrives("b").await);
+    call(&b, "close_tunnel", json!({"call": "c1"})).await;
+    let mut buf = [0u8; 2000];
+    while tokio::time::timeout(Duration::from_millis(300), eb.recv_from(&mut buf)).await.is_ok() {}
+    ea.send_to(&big, ta).await.unwrap();
+    assert!(tokio::time::timeout(Duration::from_millis(500), eb.recv_from(&mut buf)).await.is_err(), "a closed call takes nothing");
+}
