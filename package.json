@@ -2,7 +2,7 @@
   "name": "notbadchat",
   "private": true,
   "license": "PolyForm-Noncommercial-1.0.0",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "scripts": {
     "ui": "tsc --noEmit && vite build",

@@ -43,6 +43,9 @@ pub struct Inner {
     store: Mutex<Option<Store>>,
     endpoint: Mutex<Option<Endpoint>>,
     peers: Mutex<HashMap<String, Vec<Peer>>>,
+    /// Held while a friend is read, changed and saved. Otherwise a greeting that arrives at the same moment
+    /// could undo a block or a setting.
+    editing: Mutex<()>,
     sending: Mutex<HashMap<(String, String), (usize, Instant)>>,
     dials: Mutex<HashMap<String, (u32, Instant)>>,
     events: broadcast::Sender<Value>,
@@ -189,6 +192,7 @@ impl Inner {
     ) -> Result<()> {
         let invite: Option<String> = self.store().get("invite")?;
         let holds_invite = !token.is_empty() && invite.as_deref() == Some(token.as_str());
+        let editing = lock(&self.editing);
         let known = self.friend(id)?;
         let before = known.as_ref().map(|f| f.state);
         if before.is_none() && holds_invite && self.declined()?.contains(&format!("{id} {token}")) {
@@ -229,6 +233,8 @@ impl Inner {
                 v.push(peer.clone());
             }
         }
+        // Only now, so a block that comes next also finds and closes this connection.
+        drop(editing);
         lock(&self.dials).remove(id);
         // A stranger with our invite gets our greeting only now. A new friend learns that we accepted.
         if before.is_none() || before != Some(f.state) {
@@ -406,6 +412,7 @@ impl Node {
             store: Mutex::new(None),
             endpoint: Mutex::new(None),
             peers: Default::default(),
+            editing: Default::default(),
             sending: Default::default(),
             dials: Default::default(),
             events: broadcast::channel(1024).0,
@@ -499,6 +506,7 @@ impl Node {
         let id: EndpointId = inv.id.parse().map_err(|_| anyhow!("That link is damaged"))?;
         let me = lock(&self.0.endpoint).as_ref().map(|e| e.id());
         ensure!(me != Some(id), "That is your own link. Send it to a friend instead");
+        let editing = lock(&self.0.editing);
         let mut f = self.0.friend(&inv.id)?.unwrap_or_else(|| Friend {
             id: inv.id.clone(),
             profile: Profile { name: clean(&inv.name).trim().chars().take(60).collect(), ..Default::default() },
@@ -512,6 +520,7 @@ impl Node {
         f.token = inv.token;
         f.addr = inv.addr.or(f.addr);
         self.0.store().save_friend(&f)?;
+        drop(editing);
         lock(&self.0.dials).remove(&f.id);
         self.0.broadcast_hello(Some(&f.id));
         self.0.emit(json!({"type": "friends"}));
@@ -638,6 +647,7 @@ impl Node {
                 Value::Array(v.iter().map(|f| i.waiting_view(f)).collect::<Result<_>>()?)
             }
             "accept_friend" => {
+                let _editing = lock(&i.editing);
                 let mut f = i.need(&id()?)?;
                 ensure!(f.state == FriendState::PendingIn, "There is no request to accept");
                 f.state = FriendState::Friend;
@@ -647,6 +657,7 @@ impl Node {
                 Value::Null
             }
             "remove_friend" => {
+                let _editing = lock(&i.editing);
                 let id = id()?;
                 i.decline(&id)?;
                 i.store().delete_friend(&id)?;
@@ -654,6 +665,7 @@ impl Node {
                 Value::Null
             }
             "block_friend" => {
+                let _editing = lock(&i.editing);
                 let mut f = i.need(&id()?)?;
                 f.state = FriendState::Blocked;
                 i.store().save_friend(&f)?;
@@ -661,6 +673,7 @@ impl Node {
                 Value::Null
             }
             "set_friend" => {
+                let _editing = lock(&i.editing);
                 let mut f = i.need(&id()?)?;
                 if a.get("ai").is_some() {
                     let ai: String = arg(&a, "ai")?;
@@ -693,6 +706,7 @@ impl Node {
                 json!(ai)
             }
             "remove_ai" => {
+                let _editing = lock(&i.editing);
                 let id = id()?;
                 let mut v = i.ais()?;
                 v.retain(|x| x.label.id != id);

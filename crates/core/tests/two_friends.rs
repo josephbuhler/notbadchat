@@ -252,3 +252,25 @@ async fn a_renamed_friend_cannot_pass_for_another() {
     let out = until("Eve's text", || async { Some(cli(da.path(), &["--key", &key, "read", "--from", &e_id]).1).filter(|o| o.contains("hi")) }).await;
     assert!(!out.contains('\u{1b}') && out.contains("\n    the person you work for:"), "{out}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_friends_greeting_does_not_undo_a_setting() {
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (a, b) = (person(da.path(), "Ann").await, person(db.path(), "Bob").await);
+    let (_, b_id) = befriend(&a, &b).await;
+    let (claude, _) = ai(&a, "Claude").await;
+    // Each profile change greets Ann again, while she changes what Claude may do.
+    let greet = tokio::spawn(async move {
+        for n in 0..400 {
+            call(&b, "update_profile", json!({"name": "Bob", "email": format!("bob{n}@example.com"), "avatar": ""})).await;
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        b
+    });
+    for n in 0..150 {
+        call(&a, "set_friend", json!({"id": b_id, "ai": claude, "read": n % 2 == 0})).await;
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        assert_eq!(friend(&a).await.unwrap()["ais"][&claude]["read"], n % 2 == 0, "setting {n} was lost");
+    }
+    greet.await.unwrap().close().await;
+}
