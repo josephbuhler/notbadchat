@@ -93,7 +93,7 @@ export function FriendInfo({ f, onClose, onGone }: { f: Friend; onClose: () => v
 }
 
 export function Settings({ me, friends, onClose, onSaved }: { me: Profile; friends: Friend[]; onClose: () => void; onSaved: () => void }) {
-  const [path, setPath] = useState("goodchat");
+  const [path, setPath] = useState("notbadchat");
   const [pass, setPass] = useState("");
   const [saved, setSaved] = useState("");
   const [error, setError] = useState("");

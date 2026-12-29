@@ -1,7 +1,8 @@
 [package]
-name = "goodchat-core"
+name = "notbadchat-core"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 anyhow.workspace = true

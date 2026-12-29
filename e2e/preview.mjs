@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { button, host, launch, png } from "./lib.mjs";
 
-const out = process.env.SHOTS ?? join(tmpdir(), "goodchat-preview");
+const out = process.env.SHOTS ?? join(tmpdir(), "notbadchat-preview");
 mkdirSync(out, { recursive: true });
 
 /** A drawn figure for the camera, so no real person is in the preview. */
@@ -77,7 +77,7 @@ try {
   await a.getByText("Welcome, Joseph").waitFor();
   await shot(a, "welcome");
   await button(a, "Add a friend").first().click();
-  await a.waitForFunction(() => document.querySelector('[aria-label="Your invite link"]').value.startsWith("goodchat://"));
+  await a.waitForFunction(() => document.querySelector('[aria-label="Your invite link"]').value.startsWith("notbadchat://"));
   await shot(a, "add-friend");
   await button(a, "Close").click();
 

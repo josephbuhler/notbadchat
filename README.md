@@ -1,4 +1,4 @@
-# GoodChat
+# NotBadChat
 
 Chat, voice and video straight between friends' computers. Mac and Windows. No server of ours, and everything is saved on your own computer.
 
@@ -12,14 +12,14 @@ Chat, voice and video straight between friends' computers. Mac and Windows. No s
 
 ## Claude
 
-`goodchat` is a command that ships inside the app. Claude can message only the friends you switch on, always labelled as Claude. In the app, open Settings and choose **Copy setup text for Claude**. Run `goodchat --help` for the rest.
+`notbadchat` is a command that ships inside the app. Claude can message only the friends you switch on, always labelled as Claude. In the app, open Settings and choose **Copy setup text for Claude**. Run `notbadchat --help` for the rest.
 
 ## Layout
 
 | Folder | What is in it |
 | --- | --- |
 | `crates/core` | Identity, friends, delivery, encryption, local history |
-| `crates/cli` | The `goodchat` command |
+| `crates/cli` | The `notbadchat` command |
 | `ui` | The screens. The UI rules are at the top of `ui/src/styles.css` |
 | `src-tauri` | The desktop window, tray and notifications |
 | `crates/devhost`, `e2e` | Test only: two real copies in two browsers |
@@ -34,7 +34,11 @@ Needs Node 22, Rust, and the [Tauri requirements](https://v2.tauri.app/start/pre
 npm install
 npm run dev        # run the app
 npm run app        # build an installer for this computer
-cargo build -p goodchat-cli -p goodchat-devhost && npm run ui && cargo test && npm run e2e
+cargo build -p notbadchat-cli -p notbadchat-devhost && npm run ui && cargo test && npm run e2e
 ```
 
 The **Installers** workflow on GitHub builds for Mac and Windows. They are not signed yet, so both systems warn on first open.
+
+## License
+
+The source is open to read, change and share for noncommercial use, under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). Selling it, or using it in a business, needs permission from the owner. Pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).

@@ -49,7 +49,7 @@ fn to_key(v: Vec<u8>) -> Result<Key> {
 
 /// Tests and Linux keep the key in a private file. Mac and Windows use the system keychain.
 fn use_file() -> bool {
-    cfg!(not(any(target_os = "macos", target_os = "windows"))) || std::env::var_os("GOODCHAT_KEY_FILE").is_some()
+    cfg!(not(any(target_os = "macos", target_os = "windows"))) || std::env::var_os("NOTBADCHAT_KEY_FILE").is_some()
 }
 
 pub fn load_key(dir: &Path) -> Result<Option<Key>> {
@@ -87,19 +87,19 @@ pub fn write_private(path: &Path, data: &[u8]) -> Result<()> {
 mod keychain {
     use super::*;
     fn entry(dir: &Path) -> Result<keyring::Entry> {
-        Ok(keyring::Entry::new("GoodChat", &dir.to_string_lossy())?)
+        Ok(keyring::Entry::new("NotBadChat", &dir.to_string_lossy())?)
     }
     pub fn load(dir: &Path) -> Result<Option<Key>> {
         match entry(dir)?.get_secret() {
             Ok(v) => Ok(Some(to_key(v)?)),
             Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(anyhow!("GoodChat could not read its key from the system keychain: {e}")),
+            Err(e) => Err(anyhow!("NotBadChat could not read its key from the system keychain: {e}")),
         }
     }
     pub fn save(dir: &Path, key: &Key) -> Result<()> {
         entry(dir)?
             .set_secret(key)
-            .map_err(|e| anyhow!("GoodChat could not save its key in the system keychain: {e}"))
+            .map_err(|e| anyhow!("NotBadChat could not save its key in the system keychain: {e}"))
     }
 }
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]

@@ -1,4 +1,4 @@
-//! The local door the `goodchat` command uses. It listens on this computer only, and a caller must
+//! The local door the `notbadchat` command uses. It listens on this computer only, and a caller must
 //! know the secret in `cli.json`, which only this user can read.
 use crate::{crypto, node::Node};
 use anyhow::Result;

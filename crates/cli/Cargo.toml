@@ -1,13 +1,14 @@
 [package]
-name = "goodchat-cli"
+name = "notbadchat-cli"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [[bin]]
-name = "goodchat"
+name = "notbadchat"
 path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
 serde_json.workspace = true
-goodchat-core = { path = "../core" }
+notbadchat-core = { path = "../core" }

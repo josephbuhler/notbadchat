@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use tokio::sync::mpsc;
 
-pub const ALPN: &[u8] = b"goodchat/1";
+pub const ALPN: &[u8] = b"notbadchat/1";
 pub const MAX_IMAGE: usize = 10 * 1024 * 1024;
 pub const MAX_TEXT: usize = 20_000;
 const MAX_FRAME: usize = 1024 * 1024;

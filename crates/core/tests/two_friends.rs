@@ -1,4 +1,4 @@
-use goodchat_core::{Node, Options};
+use notbadchat_core::{Node, Options};
 use serde_json::{Value, json};
 use std::{path::Path, process::Command, time::Duration};
 
@@ -113,8 +113,8 @@ async fn strangers_and_blocked_people_are_kept_out() {
 }
 
 fn cli(dir: &Path, args: &[&str]) -> (bool, String) {
-    let exe = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/goodchat");
-    let o = Command::new(exe).args(args).env("GOODCHAT_DIR", dir).output().expect("build goodchat-cli first");
+    let exe = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/notbadchat");
+    let o = Command::new(exe).args(args).env("NOTBADCHAT_DIR", dir).output().expect("build notbadchat-cli first");
     (o.status.success(), String::from_utf8_lossy(if o.status.success() { &o.stdout } else { &o.stderr }).into())
 }
 

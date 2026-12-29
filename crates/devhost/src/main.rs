@@ -1,4 +1,4 @@
-//! `goodchat-devhost <port> <data-dir> <ui-dir>`: the real core and the real screens in a browser.
+//! `notbadchat-devhost <port> <data-dir> <ui-dir>`: the real core and the real screens in a browser.
 use anyhow::Result;
 use axum::{
     Json, Router,
@@ -7,7 +7,7 @@ use axum::{
     response::{IntoResponse, Sse, sse::Event},
     routing::{get, post},
 };
-use goodchat_core::{Node, Options};
+use notbadchat_core::{Node, Options};
 use serde_json::{Value, json};
 use std::path::{Component, Path, PathBuf};
 use tokio_stream::{StreamExt, wrappers::BroadcastStream};

@@ -1,13 +1,14 @@
 [package]
-name = "goodchat-devhost"
+name = "notbadchat-devhost"
 version.workspace = true
 edition.workspace = true
-description = "Runs a GoodChat node behind a local web page, for tests. Never shipped."
+license.workspace = true
+description = "Runs a NotBadChat node behind a local web page, for tests. Never shipped."
 
 [dependencies]
 anyhow.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
-goodchat-core = { path = "../core" }
+notbadchat-core = { path = "../core" }
 axum = "0.8"
 tokio-stream = { version = "0.1", features = ["sync"] }

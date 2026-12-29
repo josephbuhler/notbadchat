@@ -1,6 +1,6 @@
-//! `goodchat`: lets Claude message friends through the running app, always labelled as Claude.
+//! `notbadchat`: lets Claude message friends through the running app, always labelled as Claude.
 use anyhow::{Context, Result, bail};
-use goodchat_core::{CliInfo, default_dir};
+use notbadchat_core::{CliInfo, default_dir};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -8,12 +8,12 @@ use std::{
     process::ExitCode,
 };
 
-const HELP: &str = "goodchat: message friends as Claude, through the GoodChat app on this computer
+const HELP: &str = "notbadchat: message friends as Claude, through the NotBadChat app on this computer
 
-  goodchat friends                          who Claude can message, and who is online
-  goodchat send --to <friend> \"<text>\"      send a message, labelled as from Claude
-  goodchat read --from <friend> [--last 20] read messages to and from Claude
-  goodchat watch                            print new messages as they arrive
+  notbadchat friends                          who Claude can message, and who is online
+  notbadchat send --to <friend> \"<text>\"      send a message, labelled as from Claude
+  notbadchat read --from <friend> [--last 20] read messages to and from Claude
+  notbadchat watch                            print new messages as they arrive
 
   <friend> is a first name, full name or email. Add --json for JSON.
   Use \"-\" as the text to read it from standard input.
@@ -26,7 +26,7 @@ For Claude:
   - Only friends the person switched on can be reached. The person changes that in the app.";
 
 fn ask(cmd: &str, args: Value) -> Result<BufReader<TcpStream>> {
-    const CLOSED: &str = "GoodChat is not running. Open the app, then try again";
+    const CLOSED: &str = "NotBadChat is not running. Open the app, then try again";
     let info = CliInfo::load(&default_dir()).context(CLOSED)?;
     let mut s = TcpStream::connect(("127.0.0.1", info.port)).context(CLOSED)?;
     writeln!(s, "{}", json!({"secret": info.secret, "cmd": cmd, "args": args}))?;
@@ -46,7 +46,7 @@ fn answer(r: &mut impl BufRead) -> Result<Option<Value>> {
 }
 
 fn once(cmd: &str, args: Value) -> Result<Value> {
-    answer(&mut ask(cmd, args)?)?.context("GoodChat closed the connection. Try again")
+    answer(&mut ask(cmd, args)?)?.context("NotBadChat closed the connection. Try again")
 }
 
 fn text(v: &Value) -> &str {
@@ -84,7 +84,7 @@ fn run() -> Result<()> {
     let out = match cmd.as_str() {
         "friends" => once("friends", json!({}))?,
         "send" => {
-            let to = take("--to")?.context("Say who it is for: goodchat send --to <friend> \"<text>\"")?;
+            let to = take("--to")?.context("Say who it is for: notbadchat send --to <friend> \"<text>\"")?;
             let mut t = args.join(" ");
             if t == "-" {
                 t.clear();
@@ -94,7 +94,7 @@ fn run() -> Result<()> {
         }
         "read" => {
             let last = take("--last")?.map(|v| v.parse::<u64>().context("--last needs a number")).transpose()?;
-            let from = take("--from")?.or_else(|| args.first().cloned()).context("Say whose chat: goodchat read --from <friend>")?;
+            let from = take("--from")?.or_else(|| args.first().cloned()).context("Say whose chat: notbadchat read --from <friend>")?;
             once("read", json!({"from": from, "last": last}))?
         }
         "watch" => {
@@ -103,9 +103,9 @@ fn run() -> Result<()> {
                 if json_out { println!("{m}") } else { print_message(&m) }
                 std::io::stdout().flush()?;
             }
-            bail!("GoodChat closed");
+            bail!("NotBadChat closed");
         }
-        other => bail!("Unknown command \"{other}\". Run goodchat --help"),
+        other => bail!("Unknown command \"{other}\". Run notbadchat --help"),
     };
     if json_out {
         println!("{out}");
@@ -113,14 +113,14 @@ fn run() -> Result<()> {
     }
     match cmd.as_str() {
         "send" => match text(&out["status"]) {
-            "approval" => println!("Not sent yet. It is waiting for approval in the GoodChat app."),
+            "approval" => println!("Not sent yet. It is waiting for approval in the NotBadChat app."),
             _ if out["online"] == true => println!("Sending to {} now.", text(&out["to"])),
             _ => println!("{} is offline. The message is saved and goes out when both apps are online.", text(&out["to"])),
         },
         "friends" => {
             let v = out.as_array().context("unexpected answer")?;
             if v.is_empty() {
-                println!("Claude is not switched on for any friend yet. The person can do that in GoodChat, under Settings.");
+                println!("Claude is not switched on for any friend yet. The person can do that in NotBadChat, under Settings.");
             }
             for f in v {
                 println!("{} <{}>: {}, sending {}, can read {}", text(&f["name"]), text(&f["email"]),

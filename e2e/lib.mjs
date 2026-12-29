@@ -16,10 +16,10 @@ export function launch(camera) {
   });
 }
 
-/** One running copy of GoodChat with its own data folder. */
+/** One running copy of NotBadChat with its own data folder. */
 export async function host(port) {
-  const dir = mkdtempSync(join(tmpdir(), "goodchat-"));
-  const child = spawn("target/debug/goodchat-devhost", [port, dir, "dist"], { stdio: "inherit" });
+  const dir = mkdtempSync(join(tmpdir(), "notbadchat-"));
+  const child = spawn("target/debug/notbadchat-devhost", [port, dir, "dist"], { stdio: "inherit" });
   const url = `http://127.0.0.1:${port}`;
   const api = async (cmd, args = {}) => {
     const v = await (await fetch(`${url}/api`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cmd, args }) })).json();
@@ -31,7 +31,7 @@ export async function host(port) {
   }
   return {
     url, api,
-    cli: (...a) => execFileSync("target/debug/goodchat", a, { env: { ...process.env, GOODCHAT_DIR: dir }, encoding: "utf8" }),
+    cli: (...a) => execFileSync("target/debug/notbadchat", a, { env: { ...process.env, NOTBADCHAT_DIR: dir }, encoding: "utf8" }),
     kill: () => child.kill(),
     remove: () => { child.kill(); rmSync(dir, { recursive: true, force: true }); },
   };

@@ -1,9 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "GoodChat",
-  "mainBinaryName": "goodchat-app",
+  "productName": "NotBadChat",
+  "mainBinaryName": "notbadchat-app",
   "version": "../package.json",
-  "identifier": "app.goodchat.desktop",
+  "identifier": "app.notbadchat.desktop",
   "build": {
     "beforeDevCommand": "npx vite",
     "devUrl": "http://localhost:5173",
@@ -12,7 +12,7 @@
   },
   "app": {
     "windows": [
-      { "title": "GoodChat", "width": 1040, "height": 720, "minWidth": 640, "minHeight": 480, "dragDropEnabled": false }
+      { "title": "NotBadChat", "width": 1040, "height": 720, "minWidth": 640, "minHeight": 480, "dragDropEnabled": false }
     ],
     "security": {
       "csp": "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
@@ -23,7 +23,7 @@
     "targets": ["app", "dmg", "nsis"],
     "category": "SocialNetworking",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
-    "externalBin": ["binaries/goodchat"],
+    "externalBin": ["binaries/notbadchat"],
     "macOS": {
       "minimumSystemVersion": "12.0",
       "signingIdentity": "-",

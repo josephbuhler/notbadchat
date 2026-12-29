@@ -1,11 +1,11 @@
-// Two real GoodChat cores, two real browser windows, one real WebRTC call.
+// Two real NotBadChat cores, two real browser windows, one real WebRTC call.
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import { button, host, launch, png } from "./lib.mjs";
 
-const shots = process.env.SHOTS ?? join(tmpdir(), "goodchat-shots");
+const shots = process.env.SHOTS ?? join(tmpdir(), "notbadchat-shots");
 mkdirSync(shots, { recursive: true });
 const hosts = await Promise.all([host(4801), host(4802)]);
 const browser = await launch();
@@ -31,7 +31,7 @@ try {
 
   await button(a, "Add a friend").first().click();
   const link = a.getByLabel("Your invite link");
-  await a.waitForFunction(() => document.querySelector('[aria-label="Your invite link"]').value.startsWith("goodchat://"));
+  await a.waitForFunction(() => document.querySelector('[aria-label="Your invite link"]').value.startsWith("notbadchat://"));
   await a.screenshot({ path: join(shots, "2-add.png") });
   const url = await link.inputValue();
   await button(a, "Close").click();

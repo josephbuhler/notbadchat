@@ -1,4 +1,4 @@
-//! Everything GoodChat does apart from drawing the window.
+//! Everything NotBadChat does apart from drawing the window.
 mod cli_server;
 mod crypto;
 mod net;

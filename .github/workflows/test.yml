@@ -16,7 +16,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: npm ci
       - run: npm run ui
-      - run: cargo build -p goodchat-cli -p goodchat-devhost
+      - run: cargo build -p notbadchat-cli -p notbadchat-devhost
       - run: cargo test
       - run: npm run e2e
         env: { SHOTS: shots }

@@ -1921,59 +1921,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "goodchat-app"
-version = "0.1.0"
-dependencies = [
- "goodchat-core",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-notification",
- "tauri-plugin-single-instance",
- "tokio",
-]
-
-[[package]]
-name = "goodchat-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "goodchat-core",
- "serde_json",
-]
-
-[[package]]
-name = "goodchat-core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "argon2",
- "base64 0.22.1",
- "chacha20poly1305",
- "dirs 6.0.0",
- "getrandom 0.3.4",
- "iroh",
- "keyring",
- "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "goodchat-devhost"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "goodchat-core",
- "serde_json",
- "tokio",
- "tokio-stream",
-]
-
-[[package]]
 name = "gtk"
 version = "0.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3423,6 +3370,59 @@ dependencies = [
  "socket2",
  "tracing",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "notbadchat-app"
+version = "0.1.0"
+dependencies = [
+ "notbadchat-core",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-notification",
+ "tauri-plugin-single-instance",
+ "tokio",
+]
+
+[[package]]
+name = "notbadchat-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "notbadchat-core",
+ "serde_json",
+]
+
+[[package]]
+name = "notbadchat-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "argon2",
+ "base64 0.22.1",
+ "chacha20poly1305",
+ "dirs 6.0.0",
+ "getrandom 0.3.4",
+ "iroh",
+ "keyring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "notbadchat-devhost"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "notbadchat-core",
+ "serde_json",
+ "tokio",
+ "tokio-stream",
 ]
 
 [[package]]

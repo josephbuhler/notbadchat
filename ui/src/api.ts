@@ -33,7 +33,7 @@ export async function call<T = null>(cmd: string, args: object = {}): Promise<T>
 
 export function onEvent(f: (e: AppEvent) => void): () => void {
   if (isTauri()) {
-    const un = listen<AppEvent>("goodchat", (e) => f(e.payload));
+    const un = listen<AppEvent>("notbadchat", (e) => f(e.payload));
     return () => void un.then((u) => u());
   }
   const s = new EventSource("/events");
@@ -41,7 +41,7 @@ export function onEvent(f: (e: AppEvent) => void): () => void {
   return () => s.close();
 }
 
-export const cliPath = (): Promise<string> => (isTauri() ? invoke<string>("cli_path") : Promise.resolve("goodchat"));
+export const cliPath = (): Promise<string> => (isTauri() ? invoke<string>("cli_path") : Promise.resolve("notbadchat"));
 
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 

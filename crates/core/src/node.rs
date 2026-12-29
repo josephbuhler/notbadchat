@@ -1,4 +1,4 @@
-//! One person's GoodChat: identity, friends, delivery, and the commands the window calls.
+//! One person's NotBadChat: identity, friends, delivery, and the commands the window calls.
 use crate::{
     crypto,
     net::{self, ALPN, MAX_IMAGE, MAX_TEXT, Peer, Wire, WireMsg},
@@ -17,18 +17,18 @@ use std::{
 };
 use tokio::sync::broadcast;
 
-const DB: &str = "goodchat.db";
-const BACKUP_MAGIC: &[u8] = b"GOODCHAT-BACKUP-1";
-const LINK: &str = "goodchat://add/";
+const DB: &str = "notbadchat.db";
+const BACKUP_MAGIC: &[u8] = b"NOTBADCHAT-BACKUP-1";
+const LINK: &str = "notbadchat://add/";
 
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 pub fn default_dir() -> PathBuf {
-    std::env::var_os("GOODCHAT_DIR")
+    std::env::var_os("NOTBADCHAT_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| dirs::data_local_dir().unwrap_or_else(|| ".".into()).join("GoodChat"))
+        .unwrap_or_else(|| dirs::data_local_dir().unwrap_or_else(|| ".".into()).join("NotBadChat"))
 }
 
 #[derive(Clone, Default)]
@@ -107,7 +107,7 @@ impl Inner {
         Ok(f)
     }
     fn me(&self) -> Result<Profile> {
-        self.store().get("profile")?.context("Set up GoodChat first")
+        self.store().get("profile")?.context("Set up NotBadChat first")
     }
     fn peer(&self, id: &str) -> Option<Peer> {
         lock(&self.peers).get(id).and_then(|v| v.last().cloned())
@@ -334,7 +334,7 @@ impl Node {
         let db = node.0.opts.dir.join(DB);
         if db.exists() {
             let key = crypto::load_key(&node.0.opts.dir)?
-                .context("Your history is here, but its key is missing from the system keychain. Restore from a backup, or move the GoodChat folder away to start fresh.")?;
+                .context("Your history is here, but its key is missing from the system keychain. Restore from a backup, or move the NotBadChat folder away to start fresh.")?;
             *lock(&node.0.store) = Some(Store::open(&db, key)?);
             if node.0.me().is_ok() {
                 node.start().await?;
@@ -415,7 +415,7 @@ impl Node {
             .decode(code)
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
-            .context("That does not look like a GoodChat link. Copy the whole link and try again")?;
+            .context("That does not look like a NotBadChat link. Copy the whole link and try again")?;
         let id: EndpointId = inv.id.parse().map_err(|_| anyhow!("That link is damaged"))?;
         let me = lock(&self.0.endpoint).as_ref().map(|e| e.id());
         ensure!(me != Some(id), "That is your own link. Send it to a friend instead");
@@ -462,14 +462,14 @@ impl Node {
         out.extend(sealed);
         out.extend(db?);
         let folder = if self.0.opts.local_only { dir.clone() } else { dirs::download_dir().unwrap_or(dir.clone()) };
-        let path = folder.join(format!("goodchat-{}.backup", now()));
+        let path = folder.join(format!("notbadchat-{}.backup", now()));
         crypto::write_private(&path, &out)?;
         Ok(json!({"path": path}))
     }
 
     async fn restore(&self, data: &[u8], passphrase: &str) -> Result<()> {
-        ensure!(!self.ready(), "This computer already has a GoodChat account");
-        let rest = data.strip_prefix(BACKUP_MAGIC).context("That is not a GoodChat backup")?;
+        ensure!(!self.ready(), "This computer already has a NotBadChat account");
+        let rest = data.strip_prefix(BACKUP_MAGIC).context("That is not a NotBadChat backup")?;
         ensure!(rest.len() > 20, "That backup is damaged");
         let (salt, rest) = rest.split_at(16);
         let (len, rest) = rest.split_at(4);
@@ -500,7 +500,7 @@ impl Node {
 
     async fn setup(&self, p: Profile) -> Result<()> {
         let p = check_profile(&p)?;
-        ensure!(!self.ready(), "GoodChat is already set up");
+        ensure!(!self.ready(), "NotBadChat is already set up");
         let dir = &self.0.opts.dir;
         let key = match crypto::load_key(dir)? {
             Some(k) => k,
@@ -535,7 +535,7 @@ impl Node {
                 self.restore(&data, &arg::<String>(&a, "passphrase")?).await?;
                 return Ok(Value::Null);
             }
-            _ => ensure!(self.ready(), "Set up GoodChat first"),
+            _ => ensure!(self.ready(), "Set up NotBadChat first"),
         }
         let id = || arg::<String>(&a, "id");
         let msg = || arg::<String>(&a, "msg");
@@ -700,7 +700,7 @@ impl Node {
                 _ => bail!("More than one friend matches \"{who}\". Use their email instead"),
             }
         }
-        bail!("Claude is not switched on for anyone called \"{who}\". The person can switch it on in GoodChat, under Settings")
+        bail!("Claude is not switched on for anyone called \"{who}\". The person can switch it on in NotBadChat, under Settings")
     }
 
     fn claude_view(f: &Friend, m: &Message) -> Option<Value> {
@@ -733,7 +733,7 @@ impl Node {
     }
 
     pub(crate) fn claude(&self, cmd: &str, a: &Value) -> Result<Value> {
-        ensure!(self.ready(), "GoodChat is not set up yet. Open the app first");
+        ensure!(self.ready(), "NotBadChat is not set up yet. Open the app first");
         let i = &self.0;
         Ok(match cmd {
             "friends" => Value::Array(

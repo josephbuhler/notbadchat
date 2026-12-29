@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! The window around the core: commands, notifications, tray, and camera permission.
-use goodchat_core::{Node, Options, default_dir};
+use notbadchat_core::{Node, Options, default_dir};
 use serde_json::Value;
 use std::time::Duration;
 use tauri::{
@@ -21,7 +21,7 @@ async fn api(core: State<'_, Core>, cmd: String, args: Value) -> Result<Value, S
 
 #[tauri::command]
 fn cli_path() -> String {
-    let name = if cfg!(windows) { "goodchat.exe" } else { "goodchat" };
+    let name = if cfg!(windows) { "notbadchat.exe" } else { "notbadchat" };
     std::env::current_exe()
         .ok()
         .and_then(|p| Some(p.parent()?.join(name).display().to_string()))
@@ -46,7 +46,7 @@ fn notice(ev: &Value) -> Option<String> {
             format!("New message from {from}")
         }),
         "request" => Some(format!("{from} wants to be friends")),
-        "approval" => Some(format!("Claude has a message for {from}. Approve it in GoodChat")),
+        "approval" => Some(format!("Claude has a message for {from}. Approve it in NotBadChat")),
         _ => None,
     }
 }
@@ -65,9 +65,9 @@ async fn forward(app: AppHandle, node: Node) {
         }
         let focused = app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false));
         if !focused && let Some(text) = notice(&ev) {
-            let _ = app.notification().builder().title("GoodChat").body(text).show();
+            let _ = app.notification().builder().title("NotBadChat").body(text).show();
         }
-        let _ = app.emit("goodchat", ev);
+        let _ = app.emit("notbadchat", ev);
     }
 }
 
@@ -77,10 +77,10 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
         menu::{Menu, MenuItem},
         tray::{TrayIconBuilder, TrayIconEvent},
     };
-    let open = MenuItem::with_id(app, "open", "Open GoodChat", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit GoodChat", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "Open NotBadChat", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit NotBadChat", true, None::<&str>)?;
     let mut t = TrayIconBuilder::new()
-        .tooltip("GoodChat")
+        .tooltip("NotBadChat")
         .menu(&Menu::with_items(app, &[&open, &quit])?)
         .on_menu_event(|app, e| match e.id().as_ref() {
             "open" => show(app),
@@ -103,7 +103,7 @@ fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
         .plugin(tauri_plugin_notification::init())
-        // Only GoodChat's own page runs in this window, so calls do not need a second question.
+        // Only NotBadChat's own page runs in this window, so calls do not need a second question.
         .on_permission_request(|_, kind| match kind {
             PermissionKind::Camera | PermissionKind::Microphone => PermissionResponse::Allow,
             _ => PermissionResponse::Default,
@@ -129,7 +129,7 @@ fn main() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("GoodChat could not start");
+        .expect("NotBadChat could not start");
     app.run(|app, e| match e {
         RunEvent::Exit => {
             if let Ok(node) = &app.state::<Core>().0 {
