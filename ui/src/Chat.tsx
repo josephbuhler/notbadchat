@@ -1,4 +1,4 @@
-import { Check, CheckCheck, ChevronUp, Clock, CornerUpLeft, ImagePlus, Phone, SendHorizontal, Trash2, Video, X } from "lucide-react";
+import { Check, CheckCheck, ChevronUp, Clock, CornerUpLeft, ImagePlus, Phone, SendHorizontal, Trash2, User, Video, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { call, errorText, onEvent, prepareImage, type Draft, type Friend, type Message } from "./api";
 import { startCall, useCall } from "./call";
@@ -124,7 +124,7 @@ function Composer({ f, replyToClaude }: { f: Friend; replyToClaude: string }) {
   return (
     <footer className={drag ? "composer drag" : "composer"}>
       <Fail text={error} />
-      {toClaude && <div className="chip"><span><ClaudeIcon />Replying to {f.name}'s Claude</span><button onClick={() => setSkip(replyToClaude)}>Reply to {f.name} instead</button></div>}
+      {toClaude && <div className="chip"><span><ClaudeIcon />Replying to {f.name}'s Claude</span><button onClick={() => setSkip(replyToClaude)}><User />Reply to {f.name} instead</button></div>}
       {image && (
         <div className="preview">
           <img src={image.url} alt="" />

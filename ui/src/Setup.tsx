@@ -1,4 +1,4 @@
-import { ArrowLeft, Camera, FileUp, History, MessageCircle, RotateCcw } from "lucide-react";
+import { ArrowLeft, Camera, Check, FileUp, History, MessageCircle, RotateCcw } from "lucide-react";
 import { useState } from "react";
 import { call, errorText, prepareAvatar, toBase64, type Profile } from "./api";
 import { Avatar, Fail } from "./parts";
@@ -29,7 +29,7 @@ export function ProfileForm({ start, button, onSave }: { start: Profile; button:
       <input aria-label="Your name" placeholder="Your name" value={p.name} maxLength={60} autoComplete="name" onChange={(e) => setP({ ...p, name: e.target.value })} />
       <input aria-label="Your email" placeholder="Your email" type="email" value={p.email} maxLength={200} autoComplete="email" onChange={(e) => setP({ ...p, email: e.target.value })} />
       <Fail text={error} />
-      <button className="main" disabled={busy || !p.name.trim() || !p.email.trim()}>{button}</button>
+      <button className="main" disabled={busy || !p.name.trim() || !p.email.trim()}><Check />{button}</button>
     </form>
   );
 }

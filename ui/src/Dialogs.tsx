@@ -1,4 +1,4 @@
-import { Archive, Ban, Check, Copy, Download, Link, Plus, RefreshCw, User, UserMinus } from "lucide-react";
+import { Archive, Ban, Check, Copy, Download, Link, Plus, RefreshCw, User, UserMinus, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { call, cliPath, errorText, type Friend, type Profile } from "./api";
 import { Avatar, ClaudeChoice, ClaudeIcon, Dialog, Fail, Title } from "./parts";
@@ -78,7 +78,7 @@ export function FriendInfo({ f, onClose, onGone }: { f: Friend; onClose: () => v
             <p>{sure === "remove_friend" ? `Remove ${f.name} and delete this chat from your computer?` : `Block ${f.name}? They can't message or call you. Your chat stays here.`}</p>
             <div className="row">
               <button className="danger" onClick={() => void call(sure, { id: f.id }).then(onGone)}>{sure === "remove_friend" ? <UserMinus /> : <Ban />}{sure === "remove_friend" ? "Remove and delete" : "Block"}</button>
-              <button onClick={() => setSure("")}>Cancel</button>
+              <button onClick={() => setSure("")}><X />Cancel</button>
             </div>
           </>
         ) : (
