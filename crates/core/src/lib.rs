@@ -6,4 +6,4 @@ mod node;
 pub mod store;
 
 pub use cli_server::CliInfo;
-pub use node::{Node, Options, default_dir};
+pub use node::{Node, Options, clean, default_dir};

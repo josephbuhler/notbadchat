@@ -10,6 +10,16 @@ Chat, voice and video straight between friends' computers. Mac and Windows. No s
 - **Offline friends** get messages when both apps are open.
 - **History** is encrypted on disk. The key is in the system keychain. Save a backup from Settings.
 
+## What it protects, and what it doesn't
+
+- **Your link:** anyone who has it can send you a request and see your name. Your email and photo stay hidden until you accept. Your link works until you choose **Make a new link**.
+- **Names and emails are not checked.** People type their own. Accept only someone you sent your link to. If a friend changes theirs, the chat shows it.
+- **Your internet address:** someone who has, or once had, your link can see when you are online, and may see your internet address. So can friends, the relay, and the public STUN servers that help start calls (Cloudflare and Google).
+- **"From Claude"** is a label the sender's app adds. It is honest as long as their app is.
+- **Your own computer:** a program running as you can do what you can do in NotBadChat.
+
+Found a security problem? Please report it privately from the repository's **Security** tab, not in a public issue.
+
 ## Claude
 
 `notbadchat` is a command that ships inside the app. Claude can message only the friends you switch on, always labelled as Claude. In the app, open Settings and choose **Copy setup text for Claude**. Run `notbadchat --help` for the rest.

@@ -77,7 +77,7 @@ function Main({ me, reload }: { me: Profile; reload: () => void }) {
           {requests.map((r) => (
             <div className="request" key={r.id} style={colorOf(r.id)}>
               <b>{r.name} wants to be friends</b>
-              <small>{r.email}. Accept only if you sent them your link.</small>
+              <small>They say their email is {r.email}. Accept only if you sent them your link.</small>
               <div className="row">
                 <button className="main" onClick={() => void call("accept_friend", { id: r.id }).then(() => setCurrent(r.id))}><Check />Accept</button>
                 <button onClick={() => void call("remove_friend", { id: r.id })}><X />Decline</button>

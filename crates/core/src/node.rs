@@ -77,8 +77,17 @@ fn arg<T: DeserializeOwned>(a: &Value, k: &str) -> Result<T> {
     serde_json::from_value(a.get(k).cloned().unwrap_or(Value::Null)).with_context(|| format!("missing or wrong \"{k}\""))
 }
 
+/// Turns line breaks, terminal codes and text-direction tricks into spaces, so one person's text cannot
+/// pass for another line or another name.
+pub fn clean(s: &str) -> String {
+    let bad = |c: char| {
+        c.is_control() || matches!(c, '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+    };
+    s.replace(bad, " ")
+}
+
 fn check_profile(p: &Profile) -> Result<Profile> {
-    let p = Profile { name: p.name.trim().into(), email: p.email.trim().into(), avatar: p.avatar.clone() };
+    let p = Profile { name: clean(&p.name).trim().into(), email: clean(&p.email).trim().into(), avatar: p.avatar.clone() };
     ensure!(!p.name.is_empty() && p.name.chars().count() <= 60, "Enter a name of up to 60 letters");
     ensure!(p.email.len() <= 200 && p.email.split_once('@').is_some_and(|(a, b)| !a.is_empty() && b.contains('.')), "Enter an email address");
     ensure!(p.avatar.is_empty() || (p.avatar.starts_with("data:image/") && p.avatar.len() <= 200_000), "That photo is too large");
@@ -126,9 +135,15 @@ impl Inner {
 
     pub fn hello(&self, id: &str) -> Result<Wire> {
         let f = self.need(id)?;
-        let addr = lock(&self.endpoint).as_ref().map(|e| serde_json::to_value(e.addr())).transpose()?;
+        let mut addr = lock(&self.endpoint).as_ref().map(|e| serde_json::to_value(e.addr())).transpose()?;
+        let mut profile = self.me()?;
+        // Until we accept, someone who only holds our link learns the name that was in it and nothing more.
+        if f.state == FriendState::PendingIn {
+            profile = Profile { name: profile.name, ..Default::default() };
+            addr = None;
+        }
         Ok(Wire::Hello {
-            profile: self.me()?,
+            profile,
             addr,
             accepted: f.state == FriendState::Friend,
             token: f.token,
@@ -141,12 +156,25 @@ impl Inner {
         self: &Arc<Self>, id: &str, peer: &Peer, profile: Profile, addr: Option<Value>, accepted: bool,
         token: String, mute_claude: bool,
     ) -> Result<()> {
-        let profile = check_profile(&profile)?;
         let invite: Option<String> = self.store().get("invite")?;
         let holds_invite = !token.is_empty() && invite.as_deref() == Some(token.as_str());
         let known = self.friend(id)?;
         let before = known.as_ref().map(|f| f.state);
+        if before.is_none() && holds_invite && self.declined()?.contains(&format!("{id} {token}")) {
+            bail!("declined");
+        }
+        // Someone who has not accepted us yet sends only a name. Keep what we have.
+        let profile = match &known {
+            Some(f) if !accepted && profile.email.is_empty() => f.profile.clone(),
+            _ => check_profile(&profile)?,
+        };
         let mut f = known.unwrap_or_else(|| Friend { id: id.into(), ..Default::default() });
+        // A friend can rename themselves at any time, so leave a trace in the chat.
+        let renamed = before == Some(FriendState::Friend) && (&f.profile.name, &f.profile.email) != (&profile.name, &profile.email);
+        if renamed {
+            let who = |p: &Profile| format!("{} ({})", p.name, p.email);
+            self.add_note(id, format!("{} is now {}", who(&f.profile), who(&profile)))?;
+        }
         f.state = match before {
             Some(FriendState::Blocked) => bail!("blocked"),
             Some(FriendState::PendingOut) if accepted || holds_invite => FriendState::Friend,
@@ -180,6 +208,28 @@ impl Inner {
         }
         self.emit(json!({"type": "friends"}));
         self.flush(id);
+        Ok(())
+    }
+
+    /// Requests we turned down, as "id token". The same link does not bring them back. A new link does.
+    fn declined(&self) -> Result<Vec<String>> {
+        Ok(self.store().get("declined")?.unwrap_or_default())
+    }
+
+    fn decline(&self, id: &str) -> Result<()> {
+        let Some(token) = self.store().get::<String>("invite")? else { return Ok(()) };
+        let mut v = self.declined()?;
+        // Requests made with older links are refused anyway.
+        v.retain(|d| d.ends_with(&format!(" {token}")));
+        v.push(format!("{id} {token}"));
+        self.store().set("declined", &v)
+    }
+
+    fn add_note(&self, id: &str, text: String) -> Result<()> {
+        let body = Body { author: Author::Note, text, ..Default::default() };
+        let m = Message { peer: id.into(), id: B64URL.encode(crypto::random::<16>()), ts: now(), out: true, state: MsgState::Read, body };
+        self.store().add_message(&m, None)?;
+        self.emit(json!({"type": "messages", "peer": id}));
         Ok(())
     }
 
@@ -421,7 +471,7 @@ impl Node {
         ensure!(me != Some(id), "That is your own link. Send it to a friend instead");
         let mut f = self.0.friend(&inv.id)?.unwrap_or_else(|| Friend {
             id: inv.id.clone(),
-            profile: Profile { name: inv.name.chars().take(60).collect(), ..Default::default() },
+            profile: Profile { name: clean(&inv.name).trim().chars().take(60).collect(), ..Default::default() },
             ..Default::default()
         });
         // Pasting the link of someone who already asked is a yes. It also lifts a block.
@@ -568,6 +618,7 @@ impl Node {
             }
             "remove_friend" => {
                 let id = id()?;
+                i.decline(&id)?;
                 i.store().delete_friend(&id)?;
                 self.drop_connections(&id);
                 Value::Null
@@ -669,10 +720,7 @@ impl Node {
             }
             "note" => {
                 let f = i.need_friend(&id()?)?;
-                let body = Body { author: Author::Note, text: arg(&a, "text")?, ..Default::default() };
-                let m = Message { peer: f.id.clone(), id: B64URL.encode(crypto::random::<16>()), ts: now(), out: true, state: MsgState::Read, body };
-                i.store().add_message(&m, None)?;
-                i.emit(json!({"type": "messages", "peer": f.id}));
+                i.add_note(&f.id, arg(&a, "text")?)?;
                 Value::Null
             }
             _ => bail!("Unknown command {cmd}"),
@@ -687,18 +735,22 @@ impl Node {
     }
 
     fn claude_friend(&self, who: &str) -> Result<Friend> {
-        let all = self.claude_friends()?;
         let w = who.trim().to_lowercase();
-        let pick = |test: &dyn Fn(&Friend) -> bool| all.iter().filter(|f| test(f)).cloned().collect::<Vec<_>>();
-        for found in [
-            pick(&|f| f.id == w || f.profile.email.to_lowercase() == w || f.profile.name.to_lowercase() == w),
-            pick(&|f| f.profile.name.to_lowercase().split_whitespace().next() == Some(w.as_str())),
-        ] {
-            match found.len() {
-                0 => continue,
-                1 => return Ok(found.into_iter().next().unwrap()),
-                _ => bail!("More than one friend matches \"{who}\". Use their email instead"),
-            }
+        // Look at every friend, not only those switched on: friends choose their own name and email, so
+        // one must not be able to catch messages meant for another by using theirs.
+        let mut all = self.0.store().friends()?;
+        all.retain(|f| f.state == FriendState::Friend);
+        let named = |f: &Friend| {
+            let name = f.profile.name.to_lowercase();
+            f.profile.email.to_lowercase() == w || name == w || name.split_whitespace().next() == Some(w.as_str())
+        };
+        let mut found: Vec<Friend> = match all.iter().find(|f| f.id == w) {
+            Some(f) => vec![f.clone()],
+            None => all.into_iter().filter(named).collect(),
+        };
+        ensure!(found.len() < 2, "More than one friend matches \"{who}\". Use their email, or their id from: notbadchat friends --json");
+        if let Some(f) = found.pop().filter(|f| f.claude != ClaudeAccess::Off) {
+            return Ok(f);
         }
         bail!("Claude is not switched on for anyone called \"{who}\". The person can switch it on in NotBadChat, under Settings")
     }
@@ -741,7 +793,7 @@ impl Node {
                     .iter()
                     .map(|f| {
                         json!({
-                            "name": f.profile.name, "email": f.profile.email, "online": i.peer(&f.id).is_some(),
+                            "id": f.id, "name": f.profile.name, "email": f.profile.email, "online": i.peer(&f.id).is_some(),
                             "sending": if f.claude == ClaudeAccess::Ask { "needs approval" } else { "allowed" },
                             "can_read": if f.claude_read { "whole chat" } else { "only messages to and from Claude" },
                         })

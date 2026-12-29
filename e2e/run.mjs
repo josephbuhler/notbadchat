@@ -51,7 +51,7 @@ try {
   await a.getByLabel("Message Maya").fill("Yes! Look at this");
   await a.screenshot({ path: join(shots, "4-preview.png") });
 
-  // The rule joseph asked for: everything in the row, and Add a friend, is the same height and lines up.
+  // Everything in the row, and Add a friend, is the same height and lines up.
   const box = async (l) => { const r = await l.boundingBox(); return [Math.round(r.y), Math.round(r.height)]; };
   const row = await Promise.all([box(a.getByLabel("Message Maya")), box(button(a, "Send")), box(a.locator("footer .button")), box(button(a, "Add a friend"))]);
   for (const r of row) assert.deepEqual(r, row[0]);

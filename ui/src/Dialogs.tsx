@@ -44,7 +44,7 @@ export function AddFriend({ onClose, onAdded }: { onClose: () => void; onAdded: 
           <CopyButton main text={mine} label="Copy link" />
           <button onClick={() => void invite(true)}><RefreshCw />Make a new link</button>
         </div>
-        <small>A new link stops the old one from working.</small>
+        <small>A new link stops the old one from working. Anyone you declined or removed needs a new one.</small>
       </section>
       <form className="stack" onSubmit={add}>
         <Title icon={Download}>Got a link from them?</Title>
