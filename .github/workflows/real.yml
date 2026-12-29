@@ -1,0 +1,123 @@
+name: Real machines
+# A Mac and a Windows ARM PC install the packaged app, find each other over the internet, chat and call.
+on: workflow_dispatch
+permissions:
+  contents: read
+  actions: read
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+defaults:
+  run: { shell: bash }
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env: { SELFTEST_NAME: Mac }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: node scripts/sidecar.mjs
+      - run: npx tauri build --features selftest --bundles app
+      - name: The released app, as a friend would download it
+        run: |
+          sw_vers
+          gh release download --pattern '*aarch64.dmg' --dir dl "$(gh release list --limit 1 --json tagName --jq '.[0].tagName')"
+          xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;$(uuidgen)" dl/*.dmg
+          hdiutil attach -nobrowse -mountpoint /tmp/dmg dl/*.dmg
+          ls -la /tmp/dmg
+          codesign --verify --deep --strict --verbose=2 /tmp/dmg/NotBadChat.app
+          codesign -d --entitlements - /tmp/dmg/NotBadChat.app
+          spctl --assess --type execute --verbose=4 /tmp/dmg/NotBadChat.app || echo "Gatekeeper asks first, as expected for an unsigned app"
+          mkdir -p shots /tmp/fresh
+          cp -R /tmp/dmg/NotBadChat.app /tmp/fresh/
+          xattr -r -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;$(uuidgen)" /tmp/fresh/NotBadChat.app
+          open /tmp/fresh/NotBadChat.app || true
+          sleep 12
+          screencapture -x shots/mac-1-first-open.png || true
+          pgrep -fl notbadchat-app || echo "Not running yet: the Mac is asking first"
+          pkill -f notbadchat-app || true
+          # What Open Anyway does.
+          xattr -r -d com.apple.quarantine /tmp/fresh/NotBadChat.app
+          NOTBADCHAT_DIR=/tmp/fresh/data open /tmp/fresh/NotBadChat.app
+          sleep 10
+          pgrep -fl /tmp/fresh/NotBadChat.app
+          screencapture -x shots/mac-2-allowed.png || true
+          pkill -f notbadchat-app; sleep 2
+      - name: Start the app
+        run: |
+          cp -R target/release/bundle/macos/NotBadChat.app /Applications/
+          open /Applications/NotBadChat.app --env SELFTEST_LOG=/tmp/selftest.log --env SELFTEST_NAME=Mac
+          for _ in $(seq 120); do grep -qE '^(LINK|FAIL)' /tmp/selftest.log 2>/dev/null && break; sleep 1; done
+          cat /tmp/selftest.log
+          grep '^LINK' /tmp/selftest.log | cut -d' ' -f2 > link.txt
+          test -s link.txt
+      - uses: actions/upload-artifact@v7
+        with: { name: mac-link, path: link.txt }
+      - name: Chat and call the Windows PC
+        run: |
+          for n in $(seq 1500); do
+            grep -qE '^(DONE|FAIL)' /tmp/selftest.log && break
+            if grep -q '^CALL.*"video call"' /tmp/selftest.log && [ ! -f shots/mac-3-call.png ]; then screencapture -x shots/mac-3-call.png || true; fi
+            sleep 2
+          done
+          cat /tmp/selftest.log
+          grep -q '^DONE' /tmp/selftest.log
+          /Applications/NotBadChat.app/Contents/MacOS/notbadchat --key "$(grep '^KEY' /tmp/selftest.log | cut -d' ' -f2)" friends
+      - name: Restart, and ask for the real microphone
+        run: |
+          pkill -f notbadchat-app; sleep 3
+          open /Applications/NotBadChat.app --env SELFTEST_LOG=/tmp/restart.log --env SELFTEST_RESTART=1
+          sleep 20; screencapture -x shots/mac-4-microphone.png || true
+          for _ in $(seq 60); do grep -qE '^(MICROPHONE|FAIL)' /tmp/restart.log && break; sleep 1; done
+          cat /tmp/restart.log
+          grep -q '^RESTART' /tmp/restart.log
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: mac-shots, path: shots }
+
+  windows:
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    env: { SELFTEST_NAME: Win }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: rustc -vV && node scripts/sidecar.mjs
+      - run: npx tauri build --features selftest --bundles nsis
+      - name: Install the app
+        shell: pwsh
+        run: |
+          $s = Get-ChildItem target/release/bundle/nsis/*.exe | Select-Object -First 1
+          Start-Process $s.FullName -ArgumentList '/S' -Wait
+          Get-ChildItem "$env:LOCALAPPDATA\NotBadChat"
+      - name: Wait for the Mac's invite link
+        run: |
+          for _ in $(seq 240); do gh run download "${{ github.run_id }}" -n mac-link 2>/dev/null && break; sleep 15; done
+          test -s link.txt
+      - name: Chat and call the Mac
+        shell: pwsh
+        run: |
+          $env:SELFTEST_LOG = "$env:RUNNER_TEMP\selftest.log"
+          $env:SELFTEST_LINK = (Get-Content link.txt).Trim()
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--use-fake-device-for-media-stream --use-fake-ui-for-media-stream --autoplay-policy=no-user-gesture-required'
+          $app = "$env:LOCALAPPDATA\NotBadChat"
+          Start-Process "$app\notbadchat-app.exe"
+          foreach ($n in 1..450) { if ((Test-Path $env:SELFTEST_LOG) -and (Select-String -Path $env:SELFTEST_LOG -Pattern '^(DONE|FAIL)')) { break }; Start-Sleep 2 }
+          Get-Content $env:SELFTEST_LOG
+          if (-not (Select-String -Path $env:SELFTEST_LOG -Pattern '^DONE')) { exit 1 }
+          $key = (Select-String -Path $env:SELFTEST_LOG -Pattern '^KEY (\S+)').Matches[0].Groups[1].Value
+          & "$app\notbadchat.exe" --key $key friends
+          if ($LASTEXITCODE) { exit 1 }
+          Stop-Process -Name notbadchat-app -Force; Start-Sleep 3
+          Remove-Item Env:SELFTEST_LINK
+          $env:SELFTEST_LOG = "$env:RUNNER_TEMP\restart.log"; $env:SELFTEST_RESTART = '1'
+          Remove-Item Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+          Start-Process "$app\notbadchat-app.exe"
+          foreach ($n in 1..45) { if ((Test-Path $env:SELFTEST_LOG) -and (Select-String -Path $env:SELFTEST_LOG -Pattern '^(MICROPHONE|FAIL)')) { break }; Start-Sleep 2 }
+          Get-Content $env:SELFTEST_LOG
+          if (-not (Select-String -Path $env:SELFTEST_LOG -Pattern '^RESTART')) { exit 1 }

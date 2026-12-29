@@ -1,0 +1,108 @@
+// Runs inside the packaged app, only in a build with the "selftest" feature. Two machines run it: the
+// host prints an invite link, and the guest gets that link. Every line it logs is checked by the workflow.
+(async () => {
+  if (window.selftest) return;
+  window.selftest = true;
+  const { invoke } = window.__TAURI_INTERNALS__;
+  const { link, me, restart } = window.selftestConfig;
+  const log = (what, v = "") => invoke("selftest_log", { text: `${what} ${typeof v === "string" ? v : JSON.stringify(v)}` });
+  const api = (cmd, args = {}) => invoke("api", { cmd, args });
+  const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  async function until(what, f, secs = 60) {
+    for (const end = Date.now() + secs * 1000; Date.now() < end; await wait(250)) {
+      const v = await f();
+      if (v) return v;
+    }
+    throw new Error(`timed out: ${what}. On screen: ${document.body.innerText.slice(0, 400)}`);
+  }
+  const friend = async () => (await api("friends"))[0];
+  const button = (name) => [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === name && !b.disabled);
+  const press = async (name, secs) => (await until(`button ${name}`, () => button(name), secs)).click();
+  const got = (id, text) => until(`message "${text}"`, async () => (await api("messages", { id })).find((m) => !m.out && m.text === text), 120);
+
+  // What really arrived: sound and pictures, and which way they came.
+  const pcs = [];
+  const Real = window.RTCPeerConnection;
+  window.RTCPeerConnection = class extends Real { constructor(...a) { super(...a); pcs.push(this); } };
+  async function stats() {
+    const all = [...(await pcs.at(-1).getStats()).values()];
+    const pair = all.find((s) => s.type === "candidate-pair" && s.nominated && s.state === "succeeded");
+    const inbound = (kind) => all.find((s) => s.type === "inbound-rtp" && s.kind === kind) ?? {};
+    return {
+      video: inbound("video").framesDecoded ?? 0, audio: inbound("audio").packetsReceived ?? 0, sound: inbound("audio").totalAudioEnergy ?? null,
+      lost: inbound("video").packetsLost ?? 0, rtt: pair?.currentRoundTripTime, remote: all.find((s) => s.id === pair?.remoteCandidateId)?.port, tunnel: pcs.at(-1).tunnelPort,
+    };
+  }
+  const add = Real.prototype.addIceCandidate;
+  Real.prototype.addIceCandidate = function (c) { this.tunnelPort = Number(c?.candidate?.split(" ")[5]); return add.call(this, c); };
+  async function inCall(name, video) {
+    await until(`${name} to connect`, () => /\d:\d\d/.test(document.querySelector(".caller")?.innerText ?? ""), 60);
+    await until(`${name} to carry media`, async () => { const s = await stats(); return s.audio > 100 && (!video || s.video > 40); }, 60);
+    await wait(8000);
+    const s = await stats();
+    await log("CALL", { name, ...s, way: s.remote === s.tunnel ? "chat connection" : "direct" });
+  }
+  const over = () => until("the call to close", () => !document.querySelector(".call"), 30);
+
+  const set = Real.prototype.setRemoteDescription;
+  Real.prototype.setRemoteDescription = function (d) {
+    return set.call(this, window.noDirect ? { type: d.type, sdp: d.sdp.replace(/a=candidate:.*\r\n/g, "") } : d);
+  };
+  function type(label, text) {
+    const i = document.querySelector(`[aria-label="${label}"]`);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(i, text);
+    i.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  try {
+    await log("ENGINE", navigator.userAgent);
+    await log("SECURE", { secure: isSecureContext, media: !!navigator.mediaDevices?.getUserMedia, webrtc: !!Real });
+    if (restart) {
+      const f = await until("the account after a restart", async () => (await api("state")).ready && friend());
+      if ((await api("messages", { id: f.id })).length < 2) throw new Error("the history did not come back after a restart");
+      await log("RESTART", "ok");
+      // Last, because a real permission question may wait for a person who is not there.
+      await log("DEVICES", (await navigator.mediaDevices.enumerateDevices()).map((d) => d.kind));
+      const r = await Promise.race([navigator.mediaDevices.getUserMedia({ audio: true }).then(() => "allowed", (e) => `${e.name}: ${e.message}`), wait(20000).then(() => "still asking")]);
+      return await log("MICROPHONE", r);
+    }
+    const host = !link, them = host ? "Win" : "Mac";
+    await invoke("selftest_mock_devices");
+    await until("the first screen", () => document.querySelector('[aria-label="Your name"]'));
+    type("Your name", me);
+    type("Your email", `${me.toLowerCase()}@example.com`);
+    await press("Start chatting");
+    await until("the main screen", () => button("Add a friend"));
+    if (host) {
+      await log("LINK", (await until("the link", () => api("invite").catch(() => null))).link);
+      await press("Accept", 3000);
+    } else await api("add_friend", { link });
+    const f = await until("the friend online", async () => { const x = await friend(); return x?.state === "friend" && x.online && x; }, 180);
+    const say = (text) => api("send", { id: f.id, text });
+    // Both sides wait here, so neither calls before the other is ready.
+    const meet = async (point) => { await say(point); await got(f.id, point); };
+    await meet("hello");
+    await wait(3000);
+    await log("CHAT", { them, direct: (await friend()).direct });
+    const ai = (await api("ais"))[0];
+    await api("set_friend", { id: f.id, ai: ai.id, send: "send" });
+    await log("KEY", ai.key);
+
+    async function talk(name, kind, caller) {
+      await meet(name);
+      if (caller) await press(kind); else await press("Answer", 60);
+      await inCall(name, kind === "Video");
+      await meet(`${name} heard`);
+      if (caller) await press("End");
+      await over();
+      await wait(1500);
+    }
+    await talk("video call", "Video", host);
+    await talk("voice call", "Voice", !host);
+    window.noDirect = true;
+    await talk("video call without a direct path", "Video", !host);
+    await meet("bye");
+    await wait(3000);
+    await log("DONE");
+  } catch (e) { await log("FAIL", String(e?.message ?? e)); }
+})();

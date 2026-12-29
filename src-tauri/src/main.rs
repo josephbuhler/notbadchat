@@ -1,5 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! The window around the core: commands, notifications, tray, and camera permission.
+#[cfg(feature = "selftest")]
+mod selftest;
+
 use notbadchat_core::{Node, Options, default_dir};
 use serde_json::Value;
 use std::time::Duration;
@@ -107,7 +110,18 @@ fn main() {
             PermissionKind::Camera | PermissionKind::Microphone => PermissionResponse::Allow,
             _ => PermissionResponse::Default,
         })
-        .invoke_handler(tauri::generate_handler![api, cli_path])
+        .invoke_handler(tauri::generate_handler![
+            api,
+            cli_path,
+            #[cfg(feature = "selftest")]
+            selftest::selftest_log,
+            #[cfg(feature = "selftest")]
+            selftest::selftest_mock_devices
+        ])
+        .on_page_load(|_w, _p| {
+            #[cfg(feature = "selftest")]
+            selftest::run(_w, _p);
+        })
         .setup(|app| {
             let core = block_on(Node::open(Options { dir: default_dir(), local_only: false }));
             if let Ok(node) = &core {
