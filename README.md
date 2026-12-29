@@ -4,7 +4,7 @@
 
 ![A chat between two friends in NotBadChat](docs/chat.png)
 
-> **This is a first version.** It has been tested with several copies talking on one Linux computer. It has not been tried yet on a real Mac or Windows PC, or in a call between two homes. If you try it, [tell us how it went](https://github.com/josephbuhler/notbadchat/issues/new/choose).
+> **This is a first version.** A Mac and a Windows ARM PC have chatted and called each other over the internet in automatic tests, with a pretend camera and microphone. It has not been tried yet by two people in two homes. If you try it, [tell us how it went](https://github.com/josephbuhler/notbadchat/issues/new/choose).
 
 ## Download
 
@@ -20,13 +20,13 @@ Get it from **[Releases](https://github.com/josephbuhler/notbadchat/releases)**,
 The app is not signed yet, so your computer will warn you the first time.
 
 - **Windows:** choose **More info**, then **Run anyway**.
-- **Mac:** try to open it once, then go to **System Settings**, **Privacy & Security**, and choose **Open Anyway**.
+- **Mac:** try to open it once and choose **Done**, not **Move to Trash**. Then go to **System Settings**, **Privacy & Security**, and choose **Open Anyway**. Allow the microphone, the camera and the local network when it asks.
 
 You can also [build it yourself](#build-it).
 
 ## What you get
 
-- **Voice and video calls** that go straight from one computer to the other.
+- **Voice and video calls** that go straight from one computer to the other when they can.
 - **Your AIs can write to friends**, under their own name, and only to the friends you choose.
 - **Text and images**, with search across all your chats.
 - **Friends who are offline** get your messages once both apps are open.
@@ -38,7 +38,7 @@ The people in these pictures are made up.
 ## How it works
 
 - **Chat** uses [iroh](https://iroh.computer). It goes direct when it can, and otherwise through a public relay that cannot read it.
-- **Calls** use WebRTC and need a direct path between the two computers. If there is none, the app says so.
+- **Calls** use WebRTC, encrypted from one computer to the other. If there is no direct path, they go over the same connection as chat, so they still get through.
 - **History** is encrypted on disk. The key is in the Mac or Windows keychain.
 
 ## Your AIs

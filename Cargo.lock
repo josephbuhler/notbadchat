@@ -3374,7 +3374,7 @@ dependencies = [
 
 [[package]]
 name = "notbadchat-app"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "notbadchat-core",
  "objc2",
@@ -3388,7 +3388,7 @@ dependencies = [
 
 [[package]]
 name = "notbadchat-cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "notbadchat-core",
@@ -3397,7 +3397,7 @@ dependencies = [
 
 [[package]]
 name = "notbadchat-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "argon2",
@@ -3417,7 +3417,7 @@ dependencies = [
 
 [[package]]
 name = "notbadchat-devhost"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "axum",

@@ -32,7 +32,7 @@ jobs:
         run: |
           if ! gh release view "$VERSION" > /dev/null 2>&1; then
             cat > notes.md <<'END'
-          An early version for trying out. It is not signed yet, so your computer will warn you the first time you open it. It has been tested on Linux only, not on a real Mac or Windows PC.
+          An early version for trying out. It is not signed yet, so your computer will warn you the first time you open it. Automatic tests had a real Mac and a real Windows ARM PC chat and call each other over the internet, with a pretend camera and microphone.
 
           | Your computer | File that ends in |
           | --- | --- |
@@ -42,7 +42,7 @@ jobs:
           | Mac with an Intel chip | `x64.dmg` |
 
           **Windows:** choose **More info**, then **Run anyway**.
-          **Mac:** try to open it once, then go to **System Settings**, **Privacy & Security**, and choose **Open Anyway**.
+          **Mac:** try to open it once and choose **Done**, not **Move to Trash**. Then go to **System Settings**, **Privacy & Security**, and choose **Open Anyway**.
           END
             sha=$(gh api "repos/$GH_REPO/actions/runs/$RUN" --jq .head_sha)
             gh release create "$VERSION" --target "$sha" --prerelease --title "NotBadChat $VERSION" --notes-file notes.md
