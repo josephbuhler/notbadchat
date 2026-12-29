@@ -1,0 +1,50 @@
+name: Release
+# Publishes the installers from a finished Installers run. Run it again with the same version to add more.
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: Number of the Installers run, from its address
+        required: true
+      version:
+        description: Version, such as v0.1.0
+        required: true
+permissions:
+  actions: read
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ inputs.run }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Get the installers
+        run: |
+          [ "$(gh api "repos/$GH_REPO/actions/runs/$RUN" --jq .path)" = .github/workflows/installers.yml ]
+          gh run download "$RUN" --dir built
+          mkdir files && find built -type f \( -name '*.exe' -o -name '*.dmg' \) -exec mv -t files {} +
+          cd files && ls -l && sha256sum *
+      - name: Publish
+        run: |
+          if ! gh release view "$VERSION" > /dev/null 2>&1; then
+            cat > notes.md <<'END'
+          An early version for trying out. It is not signed yet, so your computer will warn you the first time you open it. It has been tested on Linux only, not on a real Mac or Windows PC.
+
+          | Your computer | File that ends in |
+          | --- | --- |
+          | Windows | `x64-setup.exe` |
+          | Windows with an ARM chip | `arm64-setup.exe` |
+          | Mac with an Apple chip | `aarch64.dmg` |
+          | Mac with an Intel chip | `x64.dmg` |
+
+          **Windows:** choose **More info**, then **Run anyway**.
+          **Mac:** try to open it once, then go to **System Settings**, **Privacy & Security**, and choose **Open Anyway**.
+          END
+            sha=$(gh api "repos/$GH_REPO/actions/runs/$RUN" --jq .head_sha)
+            gh release create "$VERSION" --target "$sha" --prerelease --title "NotBadChat $VERSION" --notes-file notes.md
+          fi
+          gh release upload "$VERSION" files/* --clobber

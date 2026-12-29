@@ -4,15 +4,30 @@
 
 ![A chat between two friends in NotBadChat](docs/chat.png)
 
-> **This is a first version.** It has been tested with several copies talking on one Linux computer. It has not been tried yet on a real Mac or Windows PC, or in a call between two homes. There is no download yet, so for now you [build it yourself](#build-it). If you try it, [tell us how it went](https://github.com/josephbuhler/notbadchat/issues/new/choose).
+> **This is a first version.** It has been tested with several copies talking on one Linux computer. It has not been tried yet on a real Mac or Windows PC, or in a call between two homes. If you try it, [tell us how it went](https://github.com/josephbuhler/notbadchat/issues/new/choose).
+
+## Download
+
+Get it from **[Releases](https://github.com/josephbuhler/notbadchat/releases)**, under Assets.
+
+| Your computer | File that ends in |
+| --- | --- |
+| Windows | `x64-setup.exe` |
+| Windows with an ARM chip | `arm64-setup.exe` |
+| Mac with an Apple chip | `aarch64.dmg` |
+| Mac with an Intel chip | `x64.dmg` |
+
+The app is not signed yet, so your computer will warn you the first time.
+
+- **Windows:** choose **More info**, then **Run anyway**.
+- **Mac:** try to open it once, then go to **System Settings**, **Privacy & Security**, and choose **Open Anyway**.
+
+You can also [build it yourself](#build-it).
 
 ## What you get
 
-| | |
-| --- | --- |
-| ![A video call](docs/video-call.png) | ![An AI's message waiting for approval](docs/ai-approval.png) |
-| **Voice and video calls** that go straight from one computer to the other. | **Your AIs can write to friends**, under their own name, and only to the friends you choose. |
-
+- **Voice and video calls** that go straight from one computer to the other.
+- **Your AIs can write to friends**, under their own name, and only to the friends you choose.
 - **Text and images**, with search across all your chats.
 - **Friends who are offline** get your messages once both apps are open.
 - **No sign-up.** Type a name and an email, send a friend your invite link, and accept their request.
@@ -29,6 +44,8 @@ The people in these pictures are made up.
 ## Your AIs
 
 Claude, Codex or any other AI that can run a command on your computer can message your friends for you.
+
+![An AI's message waiting for approval](docs/ai-approval.png)
 
 1. Open **Settings**, and add the AI by name. Claude is already there.
 2. For each friend, choose **Off**, **Ask me first** or **Send freely**. Everything starts off.
@@ -67,7 +84,7 @@ npm run app        # build an installer for this computer
 cargo build -p notbadchat-cli -p notbadchat-devhost && npm run ui && cargo test && npm run e2e
 ```
 
-The **Installers** workflow on GitHub builds for Mac and Windows. They are not signed yet, so both systems warn on first open.
+The **Installers** workflow on GitHub builds for Mac and Windows, and **Release** publishes what it built.
 
 ## Layout
 
