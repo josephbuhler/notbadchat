@@ -1,0 +1,254 @@
+import { useSyncExternalStore } from "react";
+import { call, errorText, type AppEvent } from "./api";
+
+type Phase = "calling" | "ringing" | "connecting" | "live" | "ended";
+export interface CallView {
+  phase: Phase; peer: string; id: string; video: boolean; notice: string;
+  muted: boolean; cameraOff: boolean; hasCamera: boolean; since: number;
+  local: MediaStream | null; remote: MediaStream | null;
+}
+
+const ICE: RTCConfiguration = {
+  iceServers: [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }],
+};
+const RING_FOR = 45_000;
+const CONNECT_FOR = 25_000;
+
+let view: CallView | null = null;
+let pc: RTCPeerConnection | null = null;
+let offer: { sdp: string } | null = null;
+let timer = 0;
+let stopRing = () => {};
+const subs = new Set<() => void>();
+
+function set(v: Partial<CallView> | null) {
+  view = v === null ? null : { ...view!, ...v };
+  subs.forEach((f) => f());
+}
+export const useCall = () => useSyncExternalStore((f) => (subs.add(f), () => void subs.delete(f)), () => view);
+
+const signal = (kind: string, data: object = {}, to = view!) => call("signal", { id: to.peer, call: to.id, kind, data });
+const kindName = (v: CallView) => (v.video ? "video call" : "voice call");
+const note = (v: CallView, text: string) => void call("note", { id: v.peer, text }).catch(() => {});
+
+function ring() {
+  try {
+    const a = new AudioContext();
+    const beep = () => {
+      for (const at of [0, 0.35]) {
+        const o = a.createOscillator(), g = a.createGain();
+        o.frequency.value = 520;
+        g.gain.setValueAtTime(0, a.currentTime + at);
+        g.gain.linearRampToValueAtTime(0.12, a.currentTime + at + 0.03);
+        g.gain.linearRampToValueAtTime(0, a.currentTime + at + 0.25);
+        o.connect(g).connect(a.destination);
+        o.start(a.currentTime + at);
+        o.stop(a.currentTime + at + 0.3);
+      }
+    };
+    beep();
+    const t = setInterval(beep, 2500);
+    stopRing = () => { clearInterval(t); void a.close(); stopRing = () => {}; };
+  } catch { /* A silent ring is still shown on screen. */ }
+}
+
+function clean() {
+  stopRing();
+  clearTimeout(timer);
+  if (pc) { pc.onconnectionstatechange = null; pc.ontrack = null; pc.close(); pc = null; }
+  view?.local?.getTracks().forEach((t) => t.stop());
+  offer = null;
+}
+
+/** Reads the current phase afresh, since it can change during any await. */
+const isNow = (id: string, phase: Phase) => view?.id === id && view.phase === phase;
+
+/** Shows why the call is over for a moment, then closes the call screen. */
+function finish(notice: string, history: string) {
+  if (!view || view.phase === "ended") return;
+  const v = view;
+  clean();
+  note(v, history);
+  set({ phase: "ended", notice, local: null, remote: null });
+  timer = window.setTimeout(() => set(null), notice ? 3500 : 0);
+}
+
+function lasted(v: CallView) {
+  const s = Math.round((Date.now() - v.since) / 1000);
+  const t = s < 60 ? `${s} sec` : `${Math.floor(s / 60)} min`;
+  return `${v.video ? "Video call" : "Voice call"}, ${t}`;
+}
+
+async function media(video: boolean) {
+  const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+  if (!navigator.mediaDevices) throw new Error("This computer does not let GoodChat use the microphone");
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio, video: video && { width: { ideal: 1280 }, height: { ideal: 720 } } });
+  } catch (e) {
+    const name = (e as DOMException).name;
+    // No camera, or another app has it: join with sound only.
+    if (video && name !== "NotAllowedError") return media(false);
+    if (name === "NotAllowedError") throw new Error(`Allow ${video ? "the camera and microphone" : "the microphone"} for GoodChat in your computer's privacy settings, then try again`);
+    if (name === "NotFoundError") throw new Error("No microphone found");
+    throw new Error("The microphone could not be started. Another app may be using it");
+  }
+}
+
+function connection(id: string, local: MediaStream) {
+  const p = new RTCPeerConnection(ICE);
+  const remote = new MediaStream();
+  local.getTracks().forEach((t) => p.addTrack(t, local));
+  p.ontrack = (e) => {
+    remote.addTrack(e.track);
+    set({ remote });
+  };
+  p.onconnectionstatechange = () => {
+    if (view?.id !== id) return;
+    if (p.connectionState === "connected") {
+      clearTimeout(timer);
+      set({ phase: "live", since: view.since || Date.now() });
+    } else if (p.connectionState === "failed") {
+      const was = view;
+      void signal("end", { reason: "failed" }).catch(() => {});
+      if (was.since) finish("The connection was lost", lasted(was));
+      else noPath();
+    }
+  };
+  return p;
+}
+
+function noPath() {
+  finish("No direct path between your networks. Try another Wi-Fi or a phone hotspot. Chat still works.", `The ${kindName(view!)} could not connect`);
+}
+
+function connectBy(id: string) {
+  clearTimeout(timer);
+  timer = window.setTimeout(() => {
+    if (view?.id !== id || view.phase !== "connecting") return;
+    void signal("end", { reason: "failed" }).catch(() => {});
+    noPath();
+  }, CONNECT_FOR);
+}
+
+/** Collects network addresses for a moment so one message carries them all. */
+function gathered(p: RTCPeerConnection) {
+  return new Promise<string>((ok) => {
+    const done = () => ok(p.localDescription!.sdp);
+    if (p.iceGatheringState === "complete") return done();
+    const t = setTimeout(done, 2500);
+    p.addEventListener("icegatheringstatechange", () => {
+      if (p.iceGatheringState === "complete") { clearTimeout(t); done(); }
+    });
+  });
+}
+
+const blank = (peer: string, id: string, video: boolean, phase: Phase): CallView => ({
+  phase, peer, id, video, notice: "", muted: false, cameraOff: false, hasCamera: false, since: 0, local: null, remote: null,
+});
+
+export async function startCall(peer: string, video: boolean) {
+  if (view && view.phase !== "ended") return;
+  clearTimeout(timer);
+  const id = crypto.randomUUID();
+  set(null);
+  view = blank(peer, id, video, "calling");
+  set({});
+  try {
+    const local = await media(video);
+    if (!isNow(id, "calling")) return local.getTracks().forEach((t) => t.stop());
+    set({ local, hasCamera: local.getVideoTracks().length > 0 });
+    const p = (pc = connection(id, local));
+    if (video && !local.getVideoTracks().length) p.addTransceiver("video", { direction: "recvonly" });
+    await p.setLocalDescription(await p.createOffer());
+    const sdp = await gathered(p);
+    if (!isNow(id, "calling")) return;
+    await signal("offer", { sdp, video });
+    ring();
+    timer = window.setTimeout(() => {
+      if (view?.id !== id) return;
+      void signal("end", { reason: "missed" }).catch(() => {});
+      finish("No answer", `${video ? "Video" : "Voice"} call, no answer`);
+    }, RING_FOR);
+  } catch (e) {
+    if (view?.id === id) finish(errorText(e), `The ${kindName(view)} could not start`);
+  }
+}
+
+export async function acceptCall() {
+  if (view?.phase !== "ringing" || !offer) return;
+  const { id, video } = view, { sdp } = offer;
+  stopRing();
+  set({ phase: "connecting" });
+  connectBy(id);
+  try {
+    const local = await media(video);
+    if (!isNow(id, "connecting")) return local.getTracks().forEach((t) => t.stop());
+    set({ local, hasCamera: local.getVideoTracks().length > 0 });
+    connectBy(id);
+    const p = (pc = connection(id, local));
+    await p.setRemoteDescription({ type: "offer", sdp });
+    await p.setLocalDescription(await p.createAnswer());
+    const answer = await gathered(p);
+    if (view?.id !== id) return;
+    await signal("answer", { sdp: answer });
+  } catch (e) {
+    if (view?.id !== id) return;
+    void signal("end", { reason: "failed" }).catch(() => {});
+    finish(errorText(e), `The ${kindName(view)} could not connect`);
+  }
+}
+
+export function endCall() {
+  if (!view) return;
+  if (view.phase === "ended") { clearTimeout(timer); return set(null); }
+  const v = view;
+  void signal("end", { reason: v.phase === "ringing" ? "declined" : v.phase === "calling" ? "missed" : "hangup" }).catch(() => {});
+  finish("", v.since ? lasted(v) : v.phase === "ringing" ? `You declined a ${kindName(v)}` : `You cancelled a ${kindName(v)}`);
+}
+
+export function toggle(what: "muted" | "cameraOff") {
+  if (!view?.local) return;
+  const off = !view[what];
+  (what === "muted" ? view.local.getAudioTracks() : view.local.getVideoTracks()).forEach((t) => (t.enabled = !off));
+  set({ [what]: off });
+}
+
+export async function onSignal(e: Extract<AppEvent, { type: "signal" }>) {
+  if (e.kind === "offer") {
+    if (typeof e.data?.sdp !== "string") return;
+    const busy = view && view.phase !== "ended";
+    if (busy) {
+      const crossed = view!.phase === "calling" && view!.peer === e.peer;
+      // Both called at once. The smaller id wins on both sides, so exactly one call goes on.
+      if (crossed && view!.id < e.call) return;
+      if (!crossed) return void call("signal", { id: e.peer, call: e.call, kind: "end", data: { reason: "busy" } }).catch(() => {});
+      clean();
+    }
+    clearTimeout(timer);
+    view = blank(e.peer, e.call, !!e.data.video, "ringing");
+    offer = { sdp: e.data.sdp };
+    set({});
+    ring();
+    timer = window.setTimeout(() => {
+      if (view?.id === e.call && view.phase === "ringing") finish("", `Missed ${kindName(view)}`);
+    }, RING_FOR + 5000);
+    return;
+  }
+  if (!view || view.id !== e.call || view.peer !== e.peer) return;
+  if (e.kind === "answer" && view.phase === "calling" && pc) {
+    stopRing();
+    set({ phase: "connecting" });
+    connectBy(e.call);
+    try { await pc.setRemoteDescription({ type: "answer", sdp: String(e.data?.sdp) }); } catch { noPath(); }
+  } else if (e.kind === "end") {
+    const v = view;
+    if (v.since) return finish("Call ended", lasted(v));
+    if (v.phase === "ringing") return finish("", `Missed ${kindName(v)}`);
+    const why: Record<string, [string, string]> = {
+      declined: ["Call declined", `${v.video ? "Video" : "Voice"} call, declined`],
+      busy: ["They are on another call", `${v.video ? "Video" : "Voice"} call, busy`],
+    };
+    const [a, b] = why[e.data?.reason] ?? ["The call could not connect", `The ${kindName(v)} could not connect`];
+    finish(a, b);
+  }
+}

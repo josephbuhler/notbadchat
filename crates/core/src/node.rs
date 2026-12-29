@@ -1,0 +1,776 @@
+//! One person's GoodChat: identity, friends, delivery, and the commands the window calls.
+use crate::{
+    crypto,
+    net::{self, ALPN, MAX_IMAGE, MAX_TEXT, Peer, Wire, WireMsg},
+    store::{Author, Body, ClaudeAccess, Friend, FriendState, ImageInfo, Message, MsgState, Profile, Store},
+};
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use base64::{Engine, engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD as B64URL}};
+use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey, endpoint::presets};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use tokio::sync::broadcast;
+
+const DB: &str = "goodchat.db";
+const BACKUP_MAGIC: &[u8] = b"GOODCHAT-BACKUP-1";
+const LINK: &str = "goodchat://add/";
+
+pub fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+pub fn default_dir() -> PathBuf {
+    std::env::var_os("GOODCHAT_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| dirs::data_local_dir().unwrap_or_else(|| ".".into()).join("GoodChat"))
+}
+
+#[derive(Clone, Default)]
+pub struct Options {
+    pub dir: PathBuf,
+    /// Tests only: no relays and no address lookup. Invite links then carry the address.
+    pub local_only: bool,
+}
+
+pub struct Inner {
+    pub opts: Options,
+    store: Mutex<Option<Store>>,
+    endpoint: Mutex<Option<Endpoint>>,
+    peers: Mutex<HashMap<String, Vec<Peer>>>,
+    sending: Mutex<HashMap<(String, String), (usize, Instant)>>,
+    dials: Mutex<HashMap<String, (u32, Instant)>>,
+    events: broadcast::Sender<Value>,
+}
+
+/// A usable reference to the open store.
+pub struct StoreRef<'a>(MutexGuard<'a, Option<Store>>);
+impl std::ops::Deref for StoreRef<'_> {
+    type Target = Store;
+    fn deref(&self) -> &Store {
+        self.0.as_ref().expect("commands check that setup is done first")
+    }
+}
+
+#[derive(Clone)]
+pub struct Node(pub(crate) Arc<Inner>);
+
+#[derive(Serialize, Deserialize)]
+struct Invite {
+    id: String,
+    name: String,
+    token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    addr: Option<Value>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn arg<T: DeserializeOwned>(a: &Value, k: &str) -> Result<T> {
+    serde_json::from_value(a.get(k).cloned().unwrap_or(Value::Null)).with_context(|| format!("missing or wrong \"{k}\""))
+}
+
+fn check_profile(p: &Profile) -> Result<Profile> {
+    let p = Profile { name: p.name.trim().into(), email: p.email.trim().into(), avatar: p.avatar.clone() };
+    ensure!(!p.name.is_empty() && p.name.chars().count() <= 60, "Enter a name of up to 60 letters");
+    ensure!(p.email.len() <= 200 && p.email.split_once('@').is_some_and(|(a, b)| !a.is_empty() && b.contains('.')), "Enter an email address");
+    ensure!(p.avatar.is_empty() || (p.avatar.starts_with("data:image/") && p.avatar.len() <= 200_000), "That photo is too large");
+    Ok(p)
+}
+
+impl Inner {
+    pub fn store(&self) -> StoreRef<'_> {
+        StoreRef(lock(&self.store))
+    }
+    pub fn emit(&self, v: Value) {
+        let _ = self.events.send(v);
+    }
+    pub fn friend(&self, id: &str) -> Result<Option<Friend>> {
+        self.store().friend(id)
+    }
+    pub fn is_friend(&self, id: &str) -> bool {
+        matches!(self.friend(id), Ok(Some(f)) if f.state == FriendState::Friend)
+    }
+    fn need(&self, id: &str) -> Result<Friend> {
+        self.friend(id)?.context("That friend is not in your list")
+    }
+    fn need_friend(&self, id: &str) -> Result<Friend> {
+        let f = self.need(id)?;
+        ensure!(f.state == FriendState::Friend, "You are not connected as friends yet");
+        Ok(f)
+    }
+    fn me(&self) -> Result<Profile> {
+        self.store().get("profile")?.context("Set up GoodChat first")
+    }
+    fn peer(&self, id: &str) -> Option<Peer> {
+        lock(&self.peers).get(id).and_then(|v| v.last().cloned())
+    }
+    pub fn drop_peer(&self, id: &str, stable: usize) {
+        let mut p = lock(&self.peers);
+        if let Some(v) = p.get_mut(id) {
+            v.retain(|p| p.conn.stable_id() != stable);
+            if v.is_empty() {
+                p.remove(id);
+            }
+        }
+        drop(p);
+        self.emit(json!({"type": "friends"}));
+    }
+
+    pub fn hello(&self, id: &str) -> Result<Wire> {
+        let f = self.need(id)?;
+        let addr = lock(&self.endpoint).as_ref().map(|e| serde_json::to_value(e.addr())).transpose()?;
+        Ok(Wire::Hello {
+            profile: self.me()?,
+            addr,
+            accepted: f.state == FriendState::Friend,
+            token: f.token,
+            mute_claude: f.mute_claude,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn on_hello(
+        self: &Arc<Self>, id: &str, peer: &Peer, profile: Profile, addr: Option<Value>, accepted: bool,
+        token: String, mute_claude: bool,
+    ) -> Result<()> {
+        let profile = check_profile(&profile)?;
+        let invite: Option<String> = self.store().get("invite")?;
+        let holds_invite = !token.is_empty() && invite.as_deref() == Some(token.as_str());
+        let known = self.friend(id)?;
+        let before = known.as_ref().map(|f| f.state);
+        let mut f = known.unwrap_or_else(|| Friend { id: id.into(), ..Default::default() });
+        f.state = match before {
+            Some(FriendState::Blocked) => bail!("blocked"),
+            Some(FriendState::PendingOut) if accepted || holds_invite => FriendState::Friend,
+            Some(s) => s,
+            None if holds_invite => FriendState::PendingIn,
+            None => bail!("not invited"),
+        };
+        f.profile = profile;
+        f.claude_muted_by_them = mute_claude;
+        // Only keep an address that belongs to this very friend.
+        if let Some(a) = addr
+            && serde_json::from_value::<EndpointAddr>(a.clone()).is_ok_and(|e| e.id == peer.conn.remote_id())
+        {
+            f.addr = Some(a);
+        }
+        self.store().save_friend(&f)?;
+        {
+            let mut peers = lock(&self.peers);
+            let v = peers.entry(id.into()).or_default();
+            if !v.iter().any(|p| p.conn.stable_id() == peer.conn.stable_id()) {
+                v.push(peer.clone());
+            }
+        }
+        lock(&self.dials).remove(id);
+        // A stranger with our invite gets our greeting only now. A new friend learns that we accepted.
+        if before.is_none() || before != Some(f.state) {
+            let _ = peer.tx.send(self.hello(id)?);
+        }
+        if before.is_none() {
+            self.emit(json!({"type": "request", "peer": id, "from": f.profile.name}));
+        }
+        self.emit(json!({"type": "friends"}));
+        self.flush(id);
+        Ok(())
+    }
+
+    fn broadcast_hello(&self, only: Option<&str>) {
+        let peers: Vec<(String, Peer)> = lock(&self.peers)
+            .iter()
+            .filter(|(id, _)| only.is_none_or(|o| o == id.as_str()))
+            .filter_map(|(id, v)| Some((id.clone(), v.last()?.clone())))
+            .collect();
+        for (id, p) in peers {
+            if let Ok(h) = self.hello(&id) {
+                let _ = p.tx.send(h);
+            }
+        }
+    }
+
+    /// Sends everything that is waiting for this friend, if they are online.
+    fn flush(self: &Arc<Self>, id: &str) {
+        let Some(peer) = self.peer(id) else { return };
+        if !self.is_friend(id) {
+            return;
+        }
+        let Ok(waiting) = self.store().waiting(id) else { return };
+        for m in waiting {
+            {
+                let mut s = lock(&self.sending);
+                let k = (id.to_string(), m.id.clone());
+                let c = peer.conn.stable_id();
+                // Resend on a new connection, or when an answer is long overdue.
+                if s.get(&k).is_some_and(|(conn, at)| *conn == c && at.elapsed() < Duration::from_secs(120)) {
+                    continue;
+                }
+                s.insert(k, (c, Instant::now()));
+            }
+            let w = WireMsg {
+                id: m.id.clone(),
+                ts: m.ts,
+                claude: m.body.author == Author::Claude,
+                text: m.body.text,
+                to_claude: m.body.to_claude,
+                image: m.body.image,
+            };
+            if w.image.is_none() {
+                let _ = peer.tx.send(Wire::Msg(w));
+                continue;
+            }
+            let (inner, peer) = (self.clone(), peer.clone());
+            tokio::spawn(async move {
+                let bytes = inner.store().image(&m.peer, &m.id);
+                if let Ok(Some(b)) = bytes {
+                    let _ = net::send_image(&peer.conn, &w, &b).await;
+                }
+            });
+        }
+    }
+
+    fn queue(self: &Arc<Self>, id: &str, body: Body, image: Option<Vec<u8>>, state: MsgState) -> Result<Message> {
+        ensure!(!body.text.trim().is_empty() || image.is_some(), "Write a message first");
+        ensure!(body.text.chars().count() <= MAX_TEXT, "That message is too long");
+        if let Some(b) = &image {
+            ensure!(b.len() <= MAX_IMAGE, "Images can be up to 10 MB");
+            ensure!(body.image.as_ref().is_some_and(|i| net::valid_image(i, b)), "Use a PNG, JPEG, GIF or WebP image");
+        }
+        let m = Message {
+            peer: id.into(),
+            id: B64URL.encode(crypto::random::<16>()),
+            ts: now(),
+            out: true,
+            state,
+            body,
+        };
+        self.store().add_message(&m, image.as_deref())?;
+        self.emit(json!({"type": "messages", "peer": id}));
+        self.flush(id);
+        Ok(m)
+    }
+
+    async fn dial(self: Arc<Self>, f: Friend) {
+        let ep = lock(&self.endpoint).clone();
+        let Some(ep) = ep else { return };
+        let addr = f.addr.and_then(|a| serde_json::from_value::<EndpointAddr>(a).ok()).filter(|a| a.id.to_string() == f.id);
+        let Some(addr) = addr.or_else(|| f.id.parse::<EndpointId>().ok().map(EndpointAddr::new)) else { return };
+        if let Ok(Ok(conn)) = tokio::time::timeout(Duration::from_secs(20), ep.connect(addr, ALPN)).await {
+            net::run(self, conn).await;
+        }
+    }
+
+    /// Keeps trying friends who are offline, more slowly each time.
+    async fn keep_connected(self: Arc<Self>) {
+        let mut tick = tokio::time::interval(Duration::from_secs(2));
+        loop {
+            tick.tick().await;
+            let Ok(friends) = self.store().friends() else { continue };
+            for f in friends {
+                if !matches!(f.state, FriendState::Friend | FriendState::PendingOut) {
+                    continue;
+                }
+                if self.peer(&f.id).is_some() {
+                    self.flush(&f.id);
+                    continue;
+                }
+                {
+                    let mut d = lock(&self.dials);
+                    let (n, next) = d.entry(f.id.clone()).or_insert((0, Instant::now()));
+                    if Instant::now() < *next {
+                        continue;
+                    }
+                    let wait = if self.opts.local_only { 3 } else { (5u64 << (*n).min(4)).min(60) };
+                    *n += 1;
+                    *next = Instant::now() + Duration::from_secs(wait);
+                }
+                tokio::spawn(self.clone().dial(f));
+            }
+        }
+    }
+
+    fn waiting_view(&self, f: &Friend) -> Result<Value> {
+        let peer = self.peer(&f.id);
+        let s = self.store();
+        let last = s.messages(&f.id, i64::MAX, 1)?.pop();
+        Ok(json!({
+            "id": f.id, "state": f.state, "name": f.profile.name, "email": f.profile.email,
+            "avatar": f.profile.avatar, "claude": f.claude, "claude_read": f.claude_read,
+            "mute_claude": f.mute_claude, "claude_muted_by_them": f.claude_muted_by_them,
+            "online": peer.is_some(), "direct": peer.and_then(|p| p.direct()),
+            "unread": s.count(&f.id, MsgState::Unread)?,
+            "waiting": s.count(&f.id, MsgState::Waiting)?,
+            "approval": s.count(&f.id, MsgState::Approval)?,
+            "last": last,
+        }))
+    }
+}
+
+impl Node {
+    /// Opens the app. Goes online straight away when setup is already done.
+    pub async fn open(opts: Options) -> Result<Self> {
+        std::fs::create_dir_all(&opts.dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&opts.dir, std::fs::Permissions::from_mode(0o700))?;
+        }
+        let node = Self(Arc::new(Inner {
+            store: Mutex::new(None),
+            endpoint: Mutex::new(None),
+            peers: Default::default(),
+            sending: Default::default(),
+            dials: Default::default(),
+            events: broadcast::channel(1024).0,
+            opts,
+        }));
+        let db = node.0.opts.dir.join(DB);
+        if db.exists() {
+            let key = crypto::load_key(&node.0.opts.dir)?
+                .context("Your history is here, but its key is missing from the system keychain. Restore from a backup, or move the GoodChat folder away to start fresh.")?;
+            *lock(&node.0.store) = Some(Store::open(&db, key)?);
+            if node.0.me().is_ok() {
+                node.start().await?;
+            }
+        }
+        crate::cli_server::start(node.clone()).await?;
+        Ok(node)
+    }
+
+    pub fn events(&self) -> broadcast::Receiver<Value> {
+        self.0.events.subscribe()
+    }
+
+    async fn start(&self) -> Result<()> {
+        let secret: String = self.0.store().get("secret")?.context("Your private key is missing")?;
+        let secret: [u8; 32] = B64.decode(secret)?.try_into().map_err(|_| anyhow!("Your private key is damaged"))?;
+        let b = if self.0.opts.local_only {
+            Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled)
+        } else {
+            Endpoint::builder(presets::N0)
+        };
+        let ep = b
+            .secret_key(SecretKey::from_bytes(&secret))
+            .alpns(vec![ALPN.to_vec()])
+            .bind()
+            .await
+            .map_err(|e| anyhow!("Could not open a network connection: {e}"))?;
+        *lock(&self.0.endpoint) = Some(ep.clone());
+        let inner = self.0.clone();
+        tokio::spawn(async move {
+            while let Some(incoming) = ep.accept().await {
+                let inner = inner.clone();
+                tokio::spawn(async move {
+                    if let Ok(Ok(conn)) = tokio::time::timeout(Duration::from_secs(20), incoming).await {
+                        net::run(inner, conn).await;
+                    }
+                });
+            }
+        });
+        tokio::spawn(self.0.clone().keep_connected());
+        Ok(())
+    }
+
+    pub async fn close(&self) {
+        let ep = lock(&self.0.endpoint).take();
+        if let Some(ep) = ep {
+            ep.close().await;
+        }
+    }
+
+    fn ready(&self) -> bool {
+        let open = lock(&self.0.store).is_some();
+        open && self.0.me().is_ok()
+    }
+
+    fn invite_link(&self, fresh: bool) -> Result<String> {
+        let i = &self.0;
+        // Read first: holding the store open across this match would block the write below.
+        let saved = i.store().get::<String>("invite")?;
+        let token = match saved {
+            Some(t) if !fresh => t,
+            _ => {
+                let t = B64URL.encode(crypto::random::<16>());
+                i.store().set("invite", &t)?;
+                t
+            }
+        };
+        let ep = lock(&i.endpoint).clone().context("Still starting. Try again in a moment")?;
+        let addr = i.opts.local_only.then(|| serde_json::to_value(ep.addr())).transpose()?;
+        let inv = Invite { id: ep.id().to_string(), name: i.me()?.name, token, addr };
+        Ok(format!("{LINK}{}", B64URL.encode(serde_json::to_vec(&inv)?)))
+    }
+
+    fn add_friend(&self, link: &str) -> Result<Value> {
+        let code = link.trim();
+        let code = code.strip_prefix(LINK).unwrap_or(code);
+        let inv: Invite = B64URL
+            .decode(code)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .context("That does not look like a GoodChat link. Copy the whole link and try again")?;
+        let id: EndpointId = inv.id.parse().map_err(|_| anyhow!("That link is damaged"))?;
+        let me = lock(&self.0.endpoint).as_ref().map(|e| e.id());
+        ensure!(me != Some(id), "That is your own link. Send it to a friend instead");
+        let mut f = self.0.friend(&inv.id)?.unwrap_or_else(|| Friend {
+            id: inv.id.clone(),
+            profile: Profile { name: inv.name.chars().take(60).collect(), ..Default::default() },
+            ..Default::default()
+        });
+        // Pasting the link of someone who already asked is a yes. It also lifts a block.
+        f.state = match f.state {
+            FriendState::PendingIn | FriendState::Friend => FriendState::Friend,
+            _ => FriendState::PendingOut,
+        };
+        f.token = inv.token;
+        f.addr = inv.addr.or(f.addr);
+        self.0.store().save_friend(&f)?;
+        lock(&self.0.dials).remove(&f.id);
+        self.0.broadcast_hello(Some(&f.id));
+        self.0.emit(json!({"type": "friends"}));
+        Ok(json!({"id": f.id, "name": f.profile.name}))
+    }
+
+    fn drop_connections(&self, id: &str) {
+        for p in lock(&self.0.peers).remove(id).unwrap_or_default() {
+            p.conn.close(0u32.into(), b"bye");
+        }
+        self.0.emit(json!({"type": "friends"}));
+    }
+
+    fn backup(&self, passphrase: &str) -> Result<Value> {
+        ensure!(passphrase.chars().count() >= 8, "Use at least 8 characters");
+        let dir = &self.0.opts.dir;
+        let tmp = dir.join("backup.tmp");
+        let _ = std::fs::remove_file(&tmp);
+        self.0.store().snapshot(&tmp)?;
+        let db = std::fs::read(&tmp);
+        let _ = std::fs::remove_file(&tmp);
+        let salt: [u8; 16] = crypto::random();
+        let master = crypto::load_key(dir)?.context("The key is missing")?;
+        let sealed = crypto::seal(&crypto::key_from_passphrase(passphrase, &salt)?, "backup", &master);
+        let mut out = BACKUP_MAGIC.to_vec();
+        out.extend(salt);
+        out.extend((sealed.len() as u32).to_be_bytes());
+        out.extend(sealed);
+        out.extend(db?);
+        let folder = if self.0.opts.local_only { dir.clone() } else { dirs::download_dir().unwrap_or(dir.clone()) };
+        let path = folder.join(format!("goodchat-{}.backup", now()));
+        crypto::write_private(&path, &out)?;
+        Ok(json!({"path": path}))
+    }
+
+    async fn restore(&self, data: &[u8], passphrase: &str) -> Result<()> {
+        ensure!(!self.ready(), "This computer already has a GoodChat account");
+        let rest = data.strip_prefix(BACKUP_MAGIC).context("That is not a GoodChat backup")?;
+        ensure!(rest.len() > 20, "That backup is damaged");
+        let (salt, rest) = rest.split_at(16);
+        let (len, rest) = rest.split_at(4);
+        let len = u32::from_be_bytes(len.try_into()?) as usize;
+        ensure!(len < rest.len(), "That backup is damaged");
+        let (sealed, db) = rest.split_at(len);
+        let master = crypto::open(&crypto::key_from_passphrase(passphrase, salt)?, "backup", sealed)
+            .map_err(|_| anyhow!("That password does not open this backup"))?;
+        let master = master.try_into().map_err(|_| anyhow!("That backup is damaged"))?;
+        let dir = &self.0.opts.dir;
+        let incoming = dir.join("restore.tmp");
+        crypto::write_private(&incoming, db)?;
+        // Prove the copy opens before it becomes the real one.
+        {
+            let s = Store::open(&incoming, master)?;
+            s.get::<Profile>("profile")?.context("That backup is empty")?;
+        }
+        *lock(&self.0.store) = None;
+        for suffix in ["-wal", "-shm"] {
+            let _ = std::fs::remove_file(dir.join(format!("restore.tmp{suffix}")));
+            let _ = std::fs::remove_file(dir.join(format!("{DB}{suffix}")));
+        }
+        std::fs::rename(&incoming, dir.join(DB))?;
+        crypto::save_key(dir, &master)?;
+        *lock(&self.0.store) = Some(Store::open(&dir.join(DB), master)?);
+        self.start().await
+    }
+
+    async fn setup(&self, p: Profile) -> Result<()> {
+        let p = check_profile(&p)?;
+        ensure!(!self.ready(), "GoodChat is already set up");
+        let dir = &self.0.opts.dir;
+        let key = match crypto::load_key(dir)? {
+            Some(k) => k,
+            None => {
+                let k = crypto::random();
+                crypto::save_key(dir, &k)?;
+                k
+            }
+        };
+        let s = Store::open(&dir.join(DB), key)?;
+        s.set("secret", &B64.encode(SecretKey::generate().to_bytes()))?;
+        s.set("profile", &p)?;
+        *lock(&self.0.store) = Some(s);
+        self.start().await
+    }
+
+    /// The one entry point for the window. Errors are written to be shown to people.
+    pub async fn handle(&self, cmd: &str, a: Value) -> Result<Value> {
+        let i = &self.0;
+        match cmd {
+            "state" => {
+                let ready = self.ready();
+                let id = lock(&i.endpoint).as_ref().map(|e| e.id().to_string());
+                return Ok(json!({"ready": ready, "me": if ready { Some(i.me()?) } else { None }, "id": id}));
+            }
+            "setup" => {
+                self.setup(serde_json::from_value(a)?).await?;
+                return Ok(Value::Null);
+            }
+            "restore" => {
+                let data = B64.decode(arg::<String>(&a, "data")?)?;
+                self.restore(&data, &arg::<String>(&a, "passphrase")?).await?;
+                return Ok(Value::Null);
+            }
+            _ => ensure!(self.ready(), "Set up GoodChat first"),
+        }
+        let id = || arg::<String>(&a, "id");
+        let msg = || arg::<String>(&a, "msg");
+        Ok(match cmd {
+            "update_profile" => {
+                let p = check_profile(&serde_json::from_value(a)?)?;
+                i.store().set("profile", &p)?;
+                i.broadcast_hello(None);
+                Value::Null
+            }
+            "backup" => {
+                let (n, pass) = (self.clone(), arg::<String>(&a, "passphrase")?);
+                tokio::task::spawn_blocking(move || n.backup(&pass)).await??
+            }
+            "invite" => json!({"link": self.invite_link(a["fresh"] == true)?}),
+            "add_friend" => self.add_friend(&arg::<String>(&a, "link")?)?,
+            "friends" => {
+                let mut v = i.store().friends()?;
+                v.sort_by_key(|f| f.profile.name.to_lowercase());
+                Value::Array(v.iter().map(|f| i.waiting_view(f)).collect::<Result<_>>()?)
+            }
+            "accept_friend" => {
+                let mut f = i.need(&id()?)?;
+                ensure!(f.state == FriendState::PendingIn, "There is no request to accept");
+                f.state = FriendState::Friend;
+                i.store().save_friend(&f)?;
+                i.broadcast_hello(Some(&f.id));
+                i.emit(json!({"type": "friends"}));
+                Value::Null
+            }
+            "remove_friend" => {
+                let id = id()?;
+                i.store().delete_friend(&id)?;
+                self.drop_connections(&id);
+                Value::Null
+            }
+            "block_friend" => {
+                let mut f = i.need(&id()?)?;
+                f.state = FriendState::Blocked;
+                i.store().save_friend(&f)?;
+                self.drop_connections(&f.id);
+                Value::Null
+            }
+            "set_friend" => {
+                let mut f = i.need(&id()?)?;
+                if a.get("claude").is_some() {
+                    f.claude = arg(&a, "claude")?;
+                }
+                if a.get("claude_read").is_some() {
+                    f.claude_read = arg(&a, "claude_read")?;
+                }
+                if a.get("mute_claude").is_some() {
+                    f.mute_claude = arg(&a, "mute_claude")?;
+                }
+                i.store().save_friend(&f)?;
+                i.broadcast_hello(Some(&f.id));
+                i.emit(json!({"type": "friends"}));
+                Value::Null
+            }
+            "messages" => {
+                let before = a["before"].as_i64().unwrap_or(i64::MAX);
+                json!(i.store().messages(&id()?, before, a["limit"].as_u64().unwrap_or(60).min(500) as usize)?)
+            }
+            "image" => {
+                let (id, msg) = (id()?, msg()?);
+                let s = i.store();
+                let info = s.message(&id, &msg)?.and_then(|m| m.body.image).context("That image is gone")?;
+                let bytes = s.image(&id, &msg)?.context("That image is gone")?;
+                json!(format!("data:{};base64,{}", info.mime, B64.encode(bytes)))
+            }
+            "send" => {
+                let f = i.need_friend(&id()?)?;
+                let mut image = None;
+                let mut bytes = None;
+                if let Some(im) = a.get("image").filter(|v| !v.is_null()) {
+                    image = Some(serde_json::from_value::<ImageInfo>(im.clone())?);
+                    bytes = Some(B64.decode(arg::<String>(im, "data")?)?);
+                }
+                let body = Body {
+                    author: Author::Person,
+                    text: a["text"].as_str().unwrap_or("").into(),
+                    image,
+                    to_claude: a["to_claude"] == true,
+                };
+                json!(i.queue(&f.id, body, bytes, MsgState::Waiting)?)
+            }
+            "approve" => {
+                let (id, msg) = (id()?, msg()?);
+                {
+                    let s = i.store();
+                    if s.advance(&id, &msg, MsgState::Approval, MsgState::Waiting)? {
+                        s.set_time(&id, &msg, now())?;
+                    }
+                }
+                i.emit(json!({"type": "messages", "peer": id}));
+                i.flush(&id);
+                Value::Null
+            }
+            "discard" => {
+                let (id, msg) = (id()?, msg()?);
+                {
+                    let s = i.store();
+                    let m = s.message(&id, &msg)?.context("That message is gone")?;
+                    ensure!(m.state == MsgState::Approval, "That message was already sent");
+                    s.delete_message(&id, &msg)?;
+                }
+                i.emit(json!({"type": "messages", "peer": id}));
+                Value::Null
+            }
+            "mark_read" => {
+                let id = id()?;
+                let changed = i.store().mark_read(&id)?;
+                if changed {
+                    i.emit(json!({"type": "friends"}));
+                }
+                Value::Null
+            }
+            "search" => {
+                let q = arg::<String>(&a, "q")?.to_lowercase();
+                ensure!(!q.trim().is_empty(), "Type something to search for");
+                let mut v = i.store().all_messages()?;
+                v.retain(|m| m.body.author != Author::Note && m.body.text.to_lowercase().contains(q.trim()));
+                v.truncate(50);
+                json!(v)
+            }
+            "signal" => {
+                let f = i.need_friend(&id()?)?;
+                let p = i.peer(&f.id).with_context(|| format!("{} is offline", f.profile.name))?;
+                let _ = p.tx.send(Wire::Signal { call: arg(&a, "call")?, kind: arg(&a, "kind")?, data: a["data"].clone() });
+                Value::Null
+            }
+            "note" => {
+                let f = i.need_friend(&id()?)?;
+                let body = Body { author: Author::Note, text: arg(&a, "text")?, ..Default::default() };
+                let m = Message { peer: f.id.clone(), id: B64URL.encode(crypto::random::<16>()), ts: now(), out: true, state: MsgState::Read, body };
+                i.store().add_message(&m, None)?;
+                i.emit(json!({"type": "messages", "peer": f.id}));
+                Value::Null
+            }
+            _ => bail!("Unknown command {cmd}"),
+        })
+    }
+
+    // What Claude can reach through the command line. Kept apart from `handle` on purpose.
+
+    fn claude_friends(&self) -> Result<Vec<Friend>> {
+        let v = self.0.store().friends()?;
+        Ok(v.into_iter().filter(|f| f.state == FriendState::Friend && f.claude != ClaudeAccess::Off).collect())
+    }
+
+    fn claude_friend(&self, who: &str) -> Result<Friend> {
+        let all = self.claude_friends()?;
+        let w = who.trim().to_lowercase();
+        let pick = |test: &dyn Fn(&Friend) -> bool| all.iter().filter(|f| test(f)).cloned().collect::<Vec<_>>();
+        for found in [
+            pick(&|f| f.id == w || f.profile.email.to_lowercase() == w || f.profile.name.to_lowercase() == w),
+            pick(&|f| f.profile.name.to_lowercase().split_whitespace().next() == Some(w.as_str())),
+        ] {
+            match found.len() {
+                0 => continue,
+                1 => return Ok(found.into_iter().next().unwrap()),
+                _ => bail!("More than one friend matches \"{who}\". Use their email instead"),
+            }
+        }
+        bail!("Claude is not switched on for anyone called \"{who}\". The person can switch it on in GoodChat, under Settings")
+    }
+
+    fn claude_view(f: &Friend, m: &Message) -> Option<Value> {
+        let by_claude = m.out && m.body.author == Author::Claude;
+        let visible = by_claude || (!m.out && m.body.to_claude) || (f.claude_read && m.body.author != Author::Note);
+        visible.then(|| {
+            json!({
+                "id": m.id, "time_ms": m.ts, "friend": f.profile.name,
+                "from": match (m.out, m.body.author) {
+                    (true, Author::Claude) => "you (Claude)".to_string(),
+                    (true, _) => "the person you work for".to_string(),
+                    (false, Author::Claude) => format!("{}'s Claude", f.profile.name),
+                    (false, _) => f.profile.name.clone(),
+                },
+                "written_by_friend": !m.out,
+                "text": m.body.text, "image": m.body.image.as_ref().map(|i| &i.name),
+                "status": if m.out { json!(m.state) } else { Value::Null },
+            })
+        })
+    }
+
+    pub(crate) fn claude_event(&self, ev: &Value) -> Option<Value> {
+        let id = ev["incoming"]["id"].as_str()?;
+        let f = self.0.friend(ev["peer"].as_str()?).ok()??;
+        if f.state != FriendState::Friend || f.claude == ClaudeAccess::Off {
+            return None;
+        }
+        let m = self.0.store().message(&f.id, id).ok()??;
+        Self::claude_view(&f, &m)
+    }
+
+    pub(crate) fn claude(&self, cmd: &str, a: &Value) -> Result<Value> {
+        ensure!(self.ready(), "GoodChat is not set up yet. Open the app first");
+        let i = &self.0;
+        Ok(match cmd {
+            "friends" => Value::Array(
+                self.claude_friends()?
+                    .iter()
+                    .map(|f| {
+                        json!({
+                            "name": f.profile.name, "email": f.profile.email, "online": i.peer(&f.id).is_some(),
+                            "sending": if f.claude == ClaudeAccess::Ask { "needs approval" } else { "allowed" },
+                            "can_read": if f.claude_read { "whole chat" } else { "only messages to and from Claude" },
+                        })
+                    })
+                    .collect(),
+            ),
+            "send" => {
+                let f = self.claude_friend(&arg::<String>(a, "to")?)?;
+                ensure!(!f.claude_muted_by_them, "{} has muted Claude", f.profile.name);
+                let ask = f.claude == ClaudeAccess::Ask;
+                let body = Body { author: Author::Claude, text: arg(a, "text")?, ..Default::default() };
+                let m = i.queue(&f.id, body, None, if ask { MsgState::Approval } else { MsgState::Waiting })?;
+                if ask {
+                    i.emit(json!({"type": "approval", "peer": f.id, "from": f.profile.name}));
+                }
+                json!({"id": m.id, "to": f.profile.name, "status": m.state, "online": i.peer(&f.id).is_some()})
+            }
+            "read" => {
+                let f = self.claude_friend(&arg::<String>(a, "from")?)?;
+                let last = a["last"].as_u64().unwrap_or(20).clamp(1, 500) as usize;
+                let all = i.store().messages(&f.id, i64::MAX, 5000)?;
+                let v: Vec<Value> = all.iter().filter_map(|m| Self::claude_view(&f, m)).collect();
+                Value::Array(v[v.len().saturating_sub(last)..].to_vec())
+            }
+            _ => bail!("Unknown command {cmd}"),
+        })
+    }
+
+    pub(crate) fn dir(&self) -> &Path {
+        &self.0.opts.dir
+    }
+}

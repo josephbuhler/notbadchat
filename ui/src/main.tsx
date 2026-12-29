@@ -1,0 +1,119 @@
+import { useCallback, useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { call, errorText, onEvent, type Friend, type Message, type Profile } from "./api";
+import { onSignal } from "./call";
+import { CallScreen } from "./CallScreen";
+import { Chat } from "./Chat";
+import { AddFriend, FriendInfo, Settings } from "./Dialogs";
+import { Avatar, Fail } from "./parts";
+import { Setup } from "./Setup";
+import "./styles.css";
+
+function subtitle(f: Friend) {
+  if (f.state === "pending_out") return "Waiting for them to accept";
+  if (f.state === "blocked") return "Blocked";
+  const s = f.online ? "Online" : "Offline";
+  if (f.approval) return `${s} · Claude needs your OK`;
+  if (f.waiting && !f.online) return `${s} · ${f.waiting} waiting`;
+  return s;
+}
+
+function Search({ friends, onOpen }: { friends: Friend[]; onOpen: (id: string) => void }) {
+  const [q, setQ] = useState("");
+  const [hits, setHits] = useState<Message[]>([]);
+  useEffect(() => {
+    if (!q.trim()) return setHits([]);
+    const t = setTimeout(() => void call<Message[]>("search", { q }).then(setHits, () => setHits([])), 150);
+    return () => clearTimeout(t);
+  }, [q]);
+  const name = (id: string) => friends.find((f) => f.id === id)?.name ?? "";
+  return (
+    <>
+      <input type="search" aria-label="Search messages" placeholder="Search messages" value={q} onChange={(e) => setQ(e.target.value)} />
+      {q.trim() && (
+        <div className="hits">
+          {hits.map((m) => (
+            <button key={m.peer + m.id} className="person" onClick={() => { onOpen(m.peer); setQ(""); }}>
+              <span><b>{name(m.peer)}</b><small>{m.out ? (m.author === "claude" ? "Claude: " : "You: ") : ""}{m.text}</small></span>
+            </button>
+          ))}
+          {!hits.length && <p className="hint">No messages found.</p>}
+        </div>
+      )}
+    </>
+  );
+}
+
+function Main({ me, reload }: { me: Profile; reload: () => void }) {
+  const [friends, setFriends] = useState<Friend[] | null>(null);
+  const [current, setCurrent] = useState("");
+  const [dialog, setDialog] = useState<"" | "add" | "settings" | "info">("");
+  const load = useCallback(() => call<Friend[]>("friends").then(setFriends, () => {}), []);
+  useEffect(() => {
+    void load();
+    let t = 0;
+    const un = onEvent((e) => {
+      if (e.type === "signal") return void onSignal(e);
+      clearTimeout(t);
+      t = window.setTimeout(load, 50);
+    });
+    // Direct or relay can change quietly while two people stay connected.
+    const slow = setInterval(load, 10_000);
+    return () => { un(); clearInterval(slow); clearTimeout(t); };
+  }, [load]);
+  if (!friends) return null;
+  const requests = friends.filter((f) => f.state === "pending_in");
+  const list = friends.filter((f) => f.state !== "pending_in");
+  const f = list.find((x) => x.id === current) ?? list[0];
+  return (
+    <main className="app">
+      <aside>
+        <header className="top"><h1>GoodChat</h1><button onClick={() => setDialog("settings")}>Settings</button></header>
+        <Search friends={friends} onOpen={setCurrent} />
+        <nav aria-label="Friends">
+          {requests.map((r) => (
+            <div className="request" key={r.id}>
+              <b>{r.name} wants to be friends</b>
+              <small>{r.email}. Accept only if you sent them your link.</small>
+              <div className="row">
+                <button className="main" onClick={() => void call("accept_friend", { id: r.id }).then(() => setCurrent(r.id))}>Accept</button>
+                <button onClick={() => void call("remove_friend", { id: r.id })}>Decline</button>
+              </div>
+            </div>
+          ))}
+          {list.map((x) => (
+            <button key={x.id} className="person" aria-current={x.id === f?.id} onClick={() => setCurrent(x.id)}>
+              <Avatar who={x} online={x.online} />
+              <span><b>{x.name}</b><small>{subtitle(x)}</small></span>
+              {x.unread > 0 && <em aria-label={`${x.unread} unread`}>{x.unread}</em>}
+            </button>
+          ))}
+        </nav>
+        <button className="add" onClick={() => setDialog("add")}>Add a friend</button>
+      </aside>
+      {f ? <Chat key={f.id} f={f} me={me.name} onInfo={() => setDialog("info")} /> : (
+        <section className="chat empty">
+          <h2>Welcome, {me.name}</h2>
+          <p>Send a friend your invite link to start.</p>
+          <button className="main" onClick={() => setDialog("add")}>Add a friend</button>
+        </section>
+      )}
+      {dialog === "add" && <AddFriend onClose={() => setDialog("")} onAdded={(id) => { setCurrent(id); setDialog(""); }} />}
+      {dialog === "settings" && <Settings me={me} friends={friends} onClose={() => setDialog("")} onSaved={reload} />}
+      {dialog === "info" && f && <FriendInfo f={f} onClose={() => setDialog("")} onGone={() => setDialog("")} />}
+      <CallScreen friends={friends} />
+    </main>
+  );
+}
+
+function App() {
+  const [state, setState] = useState<{ ready: boolean; me: Profile | null } | null>(null);
+  const [error, setError] = useState("");
+  const load = useCallback(() => call<{ ready: boolean; me: Profile | null }>("state").then(setState, (e) => setError(errorText(e))), []);
+  useEffect(() => void load(), [load]);
+  if (error) return <main className="setup"><div className="card stack"><h1>GoodChat</h1><Fail text={error} /></div></main>;
+  if (!state) return null;
+  return state.ready && state.me ? <Main me={state.me} reload={load} /> : <Setup onDone={load} />;
+}
+
+createRoot(document.getElementById("root")!).render(<App />);
