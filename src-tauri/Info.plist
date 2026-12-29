@@ -6,5 +6,7 @@
   <string>NotBadChat uses the camera for video calls.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>NotBadChat uses the microphone for calls.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>NotBadChat connects straight to friends who are on the same network as you.</string>
 </dict>
 </plist>

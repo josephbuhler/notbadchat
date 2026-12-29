@@ -25,7 +25,8 @@ pub struct Tunnel {
     peer: String,
     call: String,
     tag: [u8; 8],
-    socket: Arc<UdpSocket>,
+    /// The same socket, for sending. It never waits: a packet that cannot go now is dropped.
+    out: StdUdp,
     /// Where the call engine sends from. Known once it has sent something.
     engine: Arc<Mutex<Option<SocketAddr>>>,
     halves: Mutex<HashMap<u16, (u8, Bytes)>>,
@@ -93,13 +94,15 @@ impl Inner {
     /// Opens the way for one call and returns the address to give to the call engine.
     pub async fn open_tunnel(self: &Arc<Self>, peer: &str, call: &str) -> Result<SocketAddr> {
         let ip = own_ip();
-        let socket = Arc::new(UdpSocket::bind((ip, 0)).await.context("Could not open a way for the call")?);
-        let addr = socket.local_addr()?;
+        let out = StdUdp::bind((ip, 0)).context("Could not open a way for the call")?;
+        out.set_nonblocking(true)?;
+        let socket = UdpSocket::from_std(out.try_clone()?)?;
+        let addr = out.local_addr()?;
         let engine: Arc<Mutex<Option<SocketAddr>>> = Default::default();
         let tag = tag(call);
         let task = tokio::spawn({
             // Weak, or an open call would keep a closed app's core alive.
-            let (inner, peer, socket, engine) = (Arc::downgrade(self), peer.to_string(), socket.clone(), engine.clone());
+            let (inner, peer, socket, engine) = (Arc::downgrade(self), peer.to_string(), socket, engine.clone());
             async move {
                 let (mut buf, n) = ([0u8; MAX_PACKET], AtomicU16::new(0));
                 loop {
@@ -123,7 +126,7 @@ impl Inner {
             }
         })
         .abort_handle();
-        let t = Tunnel { peer: peer.into(), call: call.into(), tag, socket, engine, halves: Default::default(), task };
+        let t = Tunnel { peer: peer.into(), call: call.into(), tag, out, engine, halves: Default::default(), task };
         self.set_tunnel(Some(t));
         Ok(addr)
     }
@@ -146,7 +149,7 @@ impl Inner {
                 let Some(t) = t.as_ref().filter(|t| t.peer == id && t.tag == d[..8]) else { return };
                 let Some(p) = t.join(u16::from_be_bytes([d[8], d[9]]), d[10], d.slice(HEAD..)) else { return };
                 if let Some(to) = *t.engine.lock().unwrap_or_else(|e| e.into_inner()) {
-                    let _ = t.socket.try_send_to(&p, to);
+                    let _ = t.out.send_to(&p, to);
                 }
             });
         }

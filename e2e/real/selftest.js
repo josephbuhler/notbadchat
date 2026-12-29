@@ -22,8 +22,24 @@
 
   // What really arrived: sound and pictures, and which way they came.
   const pcs = [];
+  let trace = [];
+  const mark = (t) => trace.push(`${(performance.now() / 1000).toFixed(1)}s ${t}`);
   const Real = window.RTCPeerConnection;
-  window.RTCPeerConnection = class extends Real { constructor(...a) { super(...a); pcs.push(this); } };
+  window.RTCPeerConnection = class extends Real { constructor(...a) {
+      super(...a);
+      pcs.push(this);
+      trace = [];
+      this.addEventListener("iceconnectionstatechange", () => mark(`ice ${this.iceConnectionState}`));
+      this.addEventListener("connectionstatechange", () => mark(`connection ${this.connectionState}`));
+      this.addEventListener("icecandidateerror", (e) => mark(`candidate error ${e.errorCode} ${e.url}`));
+      this.timer = setInterval(async () => {
+        if (this.connectionState === "closed") return clearInterval(this.timer);
+        const all = [...(await this.getStats()).values()];
+        const c = (id) => { const x = all.find((s) => s.id === id) ?? {}; return `${x.candidateType} ${x.address ?? x.ip ?? "?"}:${x.port}`; };
+        this.pairs = all.filter((s) => s.type === "candidate-pair").map((s) => `${c(s.localCandidateId)} > ${c(s.remoteCandidateId)} ${s.state} sent ${s.requestsSent} got ${s.responsesReceived} asked ${s.requestsReceived}`);
+      }, 1000);
+    }
+  };
   async function stats() {
     const all = [...(await pcs.at(-1).getStats()).values()];
     const pair = all.find((s) => s.type === "candidate-pair" && s.nominated && s.state === "succeeded");
@@ -34,7 +50,7 @@
     };
   }
   const add = Real.prototype.addIceCandidate;
-  Real.prototype.addIceCandidate = function (c) { this.tunnelPort = Number(c?.candidate?.split(" ")[5]); return add.call(this, c); };
+  Real.prototype.addIceCandidate = function (c) { this.tunnelPort = Number(c?.candidate?.split(" ")[5]); return add.call(this, c).then(() => mark(`tunnel ${c?.candidate} added`), (e) => { mark(`tunnel ${c?.candidate} refused: ${e}`); throw e; }); };
   async function inCall(name, video) {
     await until(`${name} to connect`, () => /\d:\d\d/.test(document.querySelector(".caller")?.innerText ?? ""), 60);
     await until(`${name} to carry media`, async () => { const s = await stats(); return s.audio > 100 && (!video || s.video > 40); }, 60);
@@ -46,6 +62,7 @@
 
   const set = Real.prototype.setRemoteDescription;
   Real.prototype.setRemoteDescription = function (d) {
+    mark(`${d.type} with ${d.sdp.match(/a=candidate:.*/g)?.join(" | ")}`);
     return set.call(this, window.noDirect ? { type: d.type, sdp: d.sdp.replace(/a=candidate:.*\r\n/g, "") } : d);
   };
   function type(label, text) {
@@ -88,8 +105,18 @@
     await api("set_friend", { id: f.id, ai: ai.id, send: "send" });
     await log("KEY", ai.key);
 
+    let failed = 0;
     async function talk(name, kind, caller) {
       await meet(name);
+      try { await conversation(name, kind, caller); } catch (e) {
+        failed++;
+        await log("CALLFAIL", { name, why: String(e?.message ?? e).slice(0, 200), notes: (await api("messages", { id: f.id })).filter((m) => m.author === "note").map((m) => m.text), trace, pairs: pcs.at(-1)?.pairs });
+        button("End")?.click();
+        await over();
+        await wait(5000);
+      }
+    }
+    async function conversation(name, kind, caller) {
       if (caller) await press(kind); else await press("Answer", 60);
       await inCall(name, kind === "Video");
       await meet(`${name} heard`);
@@ -103,6 +130,6 @@
     await talk("video call without a direct path", "Video", !host);
     await meet("bye");
     await wait(3000);
-    await log("DONE");
+    await log(failed ? "FAIL" : "DONE", `${failed} calls failed`);
   } catch (e) { await log("FAIL", String(e?.message ?? e)); }
 })();
