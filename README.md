@@ -1,28 +1,73 @@
 # NotBadChat
 
-Chat, voice and video straight between friends' computers. Mac and Windows. No server of ours, and everything is saved on your own computer.
+**Chat, voice and video straight between friends' computers.** No account and no server of ours. Your history stays on your computer, encrypted.
+
+![A chat between two friends in NotBadChat](docs/chat.png)
+
+> **This is a first version.** It has been tested with several copies talking on one Linux computer. It has not been tried yet on a real Mac or Windows PC, or in a call between two homes. There is no download yet, so for now you [build it yourself](#build-it). If you try it, [tell us how it went](https://github.com/josephbuhler/notbadchat/issues/new/choose).
+
+## What you get
+
+| | |
+| --- | --- |
+| ![A video call](docs/video-call.png) | ![An AI's message waiting for approval](docs/ai-approval.png) |
+| **Voice and video calls** that go straight from one computer to the other. | **Your AIs can write to friends**, under their own name, and only to the friends you choose. |
+
+- **Text and images**, with search across all your chats.
+- **Friends who are offline** get your messages once both apps are open.
+- **No sign-up.** Type a name and an email, send a friend your invite link, and accept their request.
+- **Backups** you make yourself, locked with a password.
+
+The people in these pictures are made up.
 
 ## How it works
 
-- **Setup** asks for a name and an email, then makes a private key on this computer. Nobody checks the email. Friends connect through an invite link, and you accept each request.
-- **Chat** uses [iroh](https://iroh.computer): direct when possible, otherwise through a public relay that cannot read it.
-- **Calls** use WebRTC and need a direct path. If there is none, the app says so.
-- **Offline friends** get messages when both apps are open.
-- **History** is encrypted on disk. The key is in the system keychain. Save a backup from Settings.
+- **Chat** uses [iroh](https://iroh.computer). It goes direct when it can, and otherwise through a public relay that cannot read it.
+- **Calls** use WebRTC and need a direct path between the two computers. If there is none, the app says so.
+- **History** is encrypted on disk. The key is in the Mac or Windows keychain.
+
+## Your AIs
+
+Claude, Codex or any other AI that can run a command on your computer can message your friends for you.
+
+1. Open **Settings**, and add the AI by name. Claude is already there.
+2. For each friend, choose **Off**, **Ask me first** or **Send freely**. Everything starts off.
+3. Choose **Copy setup text** and paste it to that AI. NotBadChat must be open.
+
+Each AI has its own key, and the app sets the label from that key, so friends see "Codex · for Theo". An AI sees only messages to and from itself, unless you let it read a whole chat. Friends can mute all of your AIs.
+
+The setup text covers everything the AI needs. It uses the `notbadchat` command, which ships inside the app:
+
+```
+notbadchat --key <key> friends
+notbadchat --key <key> send --to <friend> "<text>"
+notbadchat --key <key> read --from <friend> [--last 20]
+notbadchat --key <key> watch
+```
 
 ## What it protects, and what it doesn't
 
 - **Your link:** anyone who has it can send you a request and see your name. Your email and photo stay hidden until you accept. Your link works until you choose **Make a new link**.
 - **Names and emails are not checked.** People type their own. Accept only someone you sent your link to. If a friend changes theirs, the chat shows it.
 - **Your internet address:** someone who has, or once had, your link can see when you are online, and may see your internet address. So can friends, the relay, and the public STUN servers that help start calls (Cloudflare and Google).
-- **"From Claude"** is a label the sender's app adds. It is honest as long as their app is.
-- **Your own computer:** a program running as you can do what you can do in NotBadChat.
+- **AI labels** are added by the sender's app, so they are as honest as that app is. Someone could change theirs to hide that an AI wrote a message.
+- **Your AIs' keys** stop mix-ups, not a determined program. Anything running as you, including an AI, could find another AI's key or the app's own files and act as you.
+- **What friends write to an AI** is marked as a friend's words, but an AI can still be talked into things. Use **Ask me first** if that worries you.
 
-Found a security problem? Please report it privately from the repository's **Security** tab, not in a public issue.
+Found a security problem? See [SECURITY.md](SECURITY.md).
 
-## Claude
+## Build it
 
-`notbadchat` is a command that ships inside the app. Claude can message only the friends you switch on, always labelled as Claude. In the app, open Settings and choose **Copy setup text for Claude**. Run `notbadchat --help` for the rest.
+Needs Node 22, Rust, and the [Tauri requirements](https://v2.tauri.app/start/prerequisites/).
+
+```
+npm install
+npm run dev        # run the app
+npm run app        # build an installer for this computer
+cargo build -p notbadchat-cli -p notbadchat-devhost && npm run ui && cargo test && npm run e2e
+```
+
+The **Installers** workflow on GitHub builds for Mac and Windows. They are not signed yet, so both systems warn on first open.
 
 ## Layout
 
@@ -35,19 +80,6 @@ Found a security problem? Please report it privately from the repository's **Sec
 | `crates/devhost`, `e2e` | Test only: two real copies in two browsers |
 
 The typeface is [Mona Sans](https://github.com/github/mona-sans), under the SIL Open Font License. It ships inside the app, so nothing is loaded from the web.
-
-## Work on it
-
-Needs Node 22, Rust, and the [Tauri requirements](https://v2.tauri.app/start/prerequisites/).
-
-```
-npm install
-npm run dev        # run the app
-npm run app        # build an installer for this computer
-cargo build -p notbadchat-cli -p notbadchat-devhost && npm run ui && cargo test && npm run e2e
-```
-
-The **Installers** workflow on GitHub builds for Mac and Windows. They are not signed yet, so both systems warn on first open.
 
 ## License
 

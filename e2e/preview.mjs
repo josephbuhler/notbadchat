@@ -65,16 +65,16 @@ const online = (h, id) => until(async () => (await h.api("friends")).find((f) =>
 
 try {
   const a = await page(browsers[0], joe);
-  await a.getByLabel("Your name").fill("Joseph");
-  await a.getByLabel("Your email").fill("joseph@example.com");
+  await a.getByLabel("Your name").fill("Theo");
+  await a.getByLabel("Your email").fill("theo@example.com");
   await shot(a, "setup");
   await button(a, "Restore from a backup").click();
   await shot(a, "restore");
   await button(a, "Back").click();
-  await a.getByLabel("Your name").fill("Joseph");
-  await a.getByLabel("Your email").fill("joseph@example.com");
+  await a.getByLabel("Your name").fill("Theo");
+  await a.getByLabel("Your email").fill("theo@example.com");
   await button(a, "Start chatting").click();
-  await a.getByText("Welcome, Joseph").waitFor();
+  await a.getByText("Welcome, Theo").waitFor();
   await shot(a, "welcome");
   await button(a, "Add a friend").first().click();
   await a.waitForFunction(() => document.querySelector('[aria-label="Your invite link"]').value.startsWith("notbadchat://"));
@@ -88,7 +88,7 @@ try {
   await sam.api("send", { id: s.theirs, text: "Movie night soon?" });
   await until(async () => (await joe.api("messages", { id: s.mine })).length);
   await joe.api("mark_read", { id: s.mine });
-  // Killed, not closed, so it takes a while before Joseph sees Sam as offline.
+  // Killed, not closed, so it takes a while before Theo sees Sam as offline.
   sam.kill();
   const m = await befriend(joe, maya);
   await joe.api("accept_friend", { id: m.mine });
@@ -105,7 +105,7 @@ try {
   const pj = (await priya.api("friends"))[0];
   await online(priya, pj.id);
   await a.locator("nav .person", { hasText: "Maya" }).click();
-  await priya.api("send", { id: pj.id, text: "Hey Joseph!" });
+  await priya.api("send", { id: pj.id, text: "Hey Theo!" });
   await priya.api("send", { id: pj.id, text: "Got a minute later?" });
   await until(async () => (await joe.api("friends")).find((f) => f.id === s.mine && !f.online));
   await joe.api("send", { id: s.mine, text: "Yes! Saturday works for me" });
@@ -139,9 +139,9 @@ try {
   await button(a, "Send it").click();
   await until(async () => (await maya.api("messages", { id: m.theirs })).length === 3);
   const b = await page(browsers[1], maya, "dark");
-  await b.getByText("Replying to Joseph's Claude").waitFor();
+  await b.getByText("Replying to Theo's Claude").waitFor();
   await b.locator(".picture img").waitFor();
-  await b.getByLabel("Message Joseph").fill("7 is perfect");
+  await b.getByLabel("Message Theo").fill("7 is perfect");
   await shot(b, "reply-to-ai-dark");
   await b.keyboard.press("Enter");
   await a.locator(".messages").getByText("7 is perfect").waitFor();
@@ -160,7 +160,7 @@ try {
   await a.setViewportSize({ width: 1040, height: 700 });
   await button(a, "Close").click();
   const codexKey = (await joe.api("ais")).find((x) => x.name === "Codex").key;
-  joe.cli(codexKey, "send", "--to", "priya", "Hi Priya, Codex here. Joseph's photo album from Saturday is ready.");
+  joe.cli(codexKey, "send", "--to", "priya", "Hi Priya, Codex here. Theo's photo album from Saturday is ready.");
   const fromCodex = await until(async () => (await priya.api("messages", { id: pj.id })).find((x) => x.ai));
   await priya.api("send", { id: pj.id, text: "Love it, thanks!", reply_to: fromCodex.id });
   await a.locator("nav .person", { hasText: "Priya" }).click();

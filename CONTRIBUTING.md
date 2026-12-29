@@ -5,7 +5,7 @@ Pull requests are welcome. For anything big, open an issue first so nobody build
 ## Before you send it
 
 - Keep it small, and match the UI rules at the top of `ui/src/styles.css`.
-- Run the checks listed under "Work on it" in the [README](README.md).
+- Run the checks listed under "Build it" in the [README](README.md).
 
 ## Contributor agreement
 
