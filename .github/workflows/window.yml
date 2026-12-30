@@ -2,7 +2,6 @@ name: Window
 # The app's own title bar on real machines: drag, resize, double-click, the three buttons, snap layouts.
 on:
   workflow_dispatch:
-  push: { branches: [resize-before, search-scroll] }
 permissions:
   contents: read
 jobs:
@@ -13,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-11-arm]
+        os: [windows-11-arm, windows-latest, macos-latest]
     defaults: { run: { shell: bash } }
     env: { SELFTEST_NAME: Theo }
     steps:
