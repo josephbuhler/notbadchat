@@ -18,7 +18,7 @@ struct App(Node, PathBuf);
 #[tokio::main]
 async fn main() -> Result<()> {
     let a: Vec<String> = std::env::args().collect();
-    let node = Node::open(Options { dir: a[2].clone().into(), local_only: true }).await?;
+    let node = Node::open(Options { dir: a[2].clone().into(), local_only: std::env::var_os("NOTBADCHAT_ONLINE").is_none() }).await?;
     let app = Router::new()
         .route("/api", post(api))
         .route("/events", get(events))

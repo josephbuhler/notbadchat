@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { host } from "../lib.mjs";
 const [, , log, dir] = process.argv;
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+process.env.NOTBADCHAT_ONLINE = "1";
 const h = await host(8790);
 await h.api("setup", { name: "Maya", email: "maya@example.com", avatar: "" });
 let link;
