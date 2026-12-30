@@ -31,7 +31,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15-intel, windows-11-arm, windows-latest]
+        # No Apple chip Mac: GitHub often has none free.
+        os: [macos-15-intel, windows-11-arm, windows-latest]
     defaults: { run: { shell: bash } }
     env: { CI: "true" }
     steps:

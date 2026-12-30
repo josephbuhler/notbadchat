@@ -1,10 +1,9 @@
-## New in 0.1.4
+## New in 0.1.5
 
-- Reply to a message, or react to it with an emoji.
-- Calls ring in a small popup with Answer and Decline, with NotBadChat's own sounds. You can turn the sounds off in Settings.
-- Use your chats during a call, and keep seeing the call when the app is minimized.
-- A calmer chat header, search right under the logo, and plain icon buttons.
-- No more black and white edge while you resize the window on Windows.
-
-On some Macs, the first sound makes macOS ask for the microphone. Choose **Allow**, because calls wait for the answer.
+- **Hide my IP address**, in Settings, sends your chats and calls through a relay, so friends can't see where you connect from.
+- **Check that a friend is really them.** Click their name and compare the safety number.
+- **How it works**, a page in Settings, shows how the app runs and who can see what.
+- A security update, after a review of the whole app. Everyone should install it.
+- Backups are now locked as a whole with your password. Make a new one and delete the old ones, which still restore.
+- Messages from your AIs come up for approval one at a time.
 
