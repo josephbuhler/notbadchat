@@ -3,3 +3,4 @@ node_modules/
 dist/
 src-tauri/binaries/
 src-tauri/gen/
+src-tauri/installer/art/

@@ -1,0 +1,89 @@
+name: Installer test
+# Tests the Windows installer and the Mac download window themselves, with the app from version 0.1.2 inside.
+# Takes a few minutes, because it builds no Rust. Screenshots are in the run's files.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [src-tauri/installer/**, e2e/real/installer.ps1, .github/workflows/installer.yml]
+permissions:
+  contents: read
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+jobs:
+  windows:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest, target: x86_64-pc-windows-msvc, arch: x64 }
+          - { name: Windows (ARM), os: windows-11-arm, target: aarch64-pc-windows-msvc, arch: arm64 }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Pack the released app into the new installer
+        shell: pwsh
+        run: |
+          gh release download v0.1.2 --pattern "*_${{ matrix.arch }}-setup.exe" --output old.exe
+          7z x -y -oold old.exe | Out-Null
+          $out = "target/${{ matrix.target }}/release"
+          New-Item -ItemType Directory -Force $out, src-tauri/binaries, dist | Out-Null
+          Copy-Item old/notbadchat-app.exe, old/notbadchat.exe $out
+          Copy-Item old/notbadchat.exe "src-tauri/binaries/notbadchat-${{ matrix.target }}.exe"
+          Set-Content new.json '{ "version": "9.9.9" }'
+          npx tauri bundle --bundles nsis --target ${{ matrix.target }} --config new.json
+          if ($LASTEXITCODE) { exit 1 }
+          Copy-Item "$out/bundle/nsis/*.exe" new.exe
+      - name: Test it
+        shell: pwsh
+        run: ./e2e/real/installer.ps1
+      # Also in the log, as base64 between two marks, like the "Real machines" workflow does.
+      - if: always()
+        shell: pwsh
+        run: |
+          Get-ChildItem shots/*.jpg | ForEach-Object { "SHOT-BEGIN $($_.BaseName)"; [Convert]::ToBase64String([IO.File]::ReadAllBytes($_)) -split '(.{200})' -ne ''; 'SHOT-END' }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: "Pictures ${{ matrix.name }}", path: shots }
+
+  mac:
+    name: Mac
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Pack the released app into the new download
+        env: { TAURI_BUNDLER_DMG_IGNORE_CI: "true" }
+        run: |
+          gh release download v0.1.2 --pattern "*_aarch64.dmg" --output old.dmg
+          hdiutil attach -nobrowse -mountpoint /tmp/old old.dmg
+          t=aarch64-apple-darwin; mkdir -p target/$t/release src-tauri/binaries dist
+          cp /tmp/old/NotBadChat.app/Contents/MacOS/* target/$t/release/
+          cp /tmp/old/NotBadChat.app/Contents/MacOS/notbadchat src-tauri/binaries/notbadchat-$t
+          hdiutil detach /tmp/old
+          npx tauri bundle --bundles dmg --target $t
+      - name: Open it in Finder, light and dark
+        run: |
+          mkdir -p shots; dmg=$(ls target/aarch64-apple-darwin/release/bundle/dmg/*.dmg)
+          for look in light dark; do
+            osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $([ $look = dark ] && echo true || echo false)" || true
+            hdiutil attach "$dmg" > /dev/null
+            test -f /Volumes/NotBadChat/.DS_Store && test -f /Volumes/NotBadChat/.background/dmg.png
+            open /Volumes/NotBadChat; sleep 6
+            osascript -e 'tell application "Finder" to get bounds of front window' || true
+            source .github/shot.sh; shot mac-$look; cp /tmp/mac-$look.png shots/
+            osascript -e 'tell application "Finder" to close every window' || true
+            hdiutil detach /Volumes/NotBadChat -force
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: Pictures Mac, path: shots }
