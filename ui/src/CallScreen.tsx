@@ -4,6 +4,7 @@ import type { Friend, Profile } from "./api";
 import { acceptCall, endCall, toggle, useCall } from "./call";
 import { colorOf } from "./color";
 import { Avatar } from "./parts";
+import { behindCall } from "./theme";
 
 function Stream({ s, mine, onRatio }: { s: MediaStream | null; mine?: boolean; onRatio?: (r: number) => void }) {
   const ref = useRef<HTMLVideoElement>(null);
@@ -52,6 +53,8 @@ function Voice({ s, children }: { s: MediaStream | null; children: React.ReactNo
 export function CallScreen({ friends, me }: { friends: Friend[]; me: Profile }) {
   const c = useCall();
   const [ratio, setRatio] = useState(16 / 9);
+  const color = c && colorOf(c.peer)["--them"];
+  useEffect(() => behindCall(color ?? undefined), [color]);
   if (!c) return null;
   const f = friends.find((x) => x.id === c.peer) ?? { id: c.peer, name: "Friend", avatar: "" };
   const kind = c.video ? "video" : "voice";

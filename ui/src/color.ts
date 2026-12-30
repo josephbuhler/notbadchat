@@ -27,4 +27,4 @@ const AI_COLORS = ["#ff7d45", "#dcb58c", "#a9b6c6", "#a3b57c", "#c9a0b8"];
 export const aiColor = (ai: { color: number }) => ({ "--ai": AI_COLORS[ai.color % AI_COLORS.length] }) as CSSProperties;
 
 /** Put on any element about a friend. Everything inside can then use var(--them). */
-export const colorOf = (id: string) => ({ "--them": COLORS[map[id] ?? 0] }) as CSSProperties;
+export const colorOf = (id: string) => ({ "--them": COLORS[map[id] ?? 0] }) as CSSProperties & { "--them": string };
