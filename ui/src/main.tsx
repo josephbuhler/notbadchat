@@ -9,7 +9,7 @@ import { Chat } from "./Chat";
 import { assignColors, colorOf } from "./color";
 import { AddFriend, FriendInfo, Settings } from "./Dialogs";
 import { How } from "./How";
-import { Avatar, Fail, IconButton } from "./parts";
+import { Avatar, Fail, IconButton, IpNote } from "./parts";
 import { Popup, Ringing } from "./Ringing";
 import { Setup } from "./Setup";
 import { startSounds } from "./sounds";
@@ -21,9 +21,9 @@ import "./styles.css";
 function subtitle(f: Friend) {
   if (f.state === "pending_out") return "Waiting for them to accept";
   if (f.state === "blocked") return "Blocked";
-  const s = f.online ? "Online" : "Offline";
+  const s = f.online ? (f.trouble ? "Not connected" : "Online") : "Offline";
   if (f.approval) return `${s} · ${f.approval} needs your OK`;
-  if (f.waiting && !f.online) return `${s} · ${f.waiting} waiting`;
+  if (f.waiting && !f.direct) return `${s} · ${f.waiting} waiting`;
   return s;
 }
 
@@ -71,7 +71,7 @@ function Main({ me, reload }: { me: Profile; reload: () => void }) {
     // From here on this page can answer a call.
     startSounds();
     tellCall("off", { id: "", peer: "", video: false });
-    // Direct or relay can change quietly while two people stay connected.
+    // Why a friend can't be reached can change quietly.
     const slow = setInterval(load, 10_000);
     return () => { un(); choice(); popup(); clearInterval(slow); clearTimeout(t); };
   }, [load]);
@@ -88,8 +88,9 @@ function Main({ me, reload }: { me: Profile; reload: () => void }) {
             <div className="request" key={r.id} style={colorOf(r.id)}>
               <b>{r.name} wants to be friends</b>
               <small>{r.email ? `They say their email is ${r.email}.` : "They gave no real email."} Accept only if you sent them your link.</small>
+              <IpNote />
               <div className="row">
-                <button className="main" onClick={() => void call("accept_friend", { id: r.id }).then(() => setCurrent(r.id))}><Check />Accept</button>
+                <button className="main" onClick={() => void call("accept_friend", { id: r.id }).then(() => setCurrent(r.id))}><Check />Agree and accept</button>
                 <button onClick={() => void call("remove_friend", { id: r.id })}><X />Decline</button>
               </div>
             </div>

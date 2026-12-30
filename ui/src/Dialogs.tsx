@@ -1,10 +1,9 @@
 import { Archive, Ban, Check, Copy, Download, EyeOff, Info, Link, Monitor, Moon, Palette, Plus, RefreshCw, ShieldCheck, Sun, Trash2, User, UserMinus, Volume2, X, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
-import { call, cliPath, errorText, type Ai, type Friend, type Half, type Profile, type State } from "./api";
-import { useCall } from "./call";
+import { call, cliPath, errorText, type Ai, type Friend, type Half, type Profile } from "./api";
 import { dropCall } from "./call";
 import { aiColor, colorOf } from "./color";
-import { Avatar, AiChoice, AiIcon, Dialog, Fail, Title } from "./parts";
+import { Avatar, AiChoice, AiIcon, Dialog, Fail, IpNote, Title } from "./parts";
 import { setMode, useMode, type Mode } from "./theme";
 import { setSounds, useSounds } from "./sounds";
 import { ProfileForm } from "./Setup";
@@ -56,8 +55,9 @@ export function AddFriend({ onClose, onAdded }: { onClose: () => void; onAdded: 
         <Title icon={Download}>Got a link from them?</Title>
         <div className="row">
           <input className="grow" aria-label="Friend's link" placeholder="Paste it here" value={theirs} onChange={(e) => setTheirs(e.target.value)} />
-          <button className="main" disabled={!theirs.trim()}><Plus />Add</button>
+          <button className="main" disabled={!theirs.trim()}><Plus />Agree and add</button>
         </div>
+        <IpNote />
         <Fail text={error} />
       </form>
     </Dialog>
@@ -223,26 +223,11 @@ function Sounds() {
 }
 
 function Privacy({ onHow }: { onHow: () => void }) {
-  const [on, setOn] = useState<boolean | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const inCall = !!useCall();
-  const load = () => call<State>("state").then((s) => setOn(s.hide_ip), (e) => setError(errorText(e)));
-  useEffect(() => void load(), []);
-  const change = async (v: boolean) => {
-    setBusy(true);
-    setError("");
-    try { await call("hide_ip", { on: v }); } catch (e) { setError(errorText(e)); }
-    await load();
-    setBusy(false);
-  };
   return (
     <section className="stack">
       <Title icon={EyeOff}>Privacy</Title>
-      <label className="check"><input type="checkbox" checked={!!on} disabled={on === null || busy || inCall} onChange={(e) => void change(e.target.checked)} />Hide my IP address from friends</label>
-      <small>{inCall ? "You can change this after your call." : busy ? "Reconnecting…" : "Your IP address shows roughly where you are. When this is on, chats and calls always go through a relay. It can't read them, but it still sees your address. Calls may lag more, and friends you had before may have seen it already."}</small>
+      <p>Chats and calls go straight between you and your friends. They can see your IP address. People who aren't your friends can't.</p>
       <div className="row"><button onClick={onHow}><Info />How it works and who sees what</button></div>
-      <Fail text={error} />
     </section>
   );
 }

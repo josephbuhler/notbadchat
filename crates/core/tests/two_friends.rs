@@ -406,46 +406,48 @@ async fn both_friends_see_the_same_safety_number() {
 fn any_certificate(b: iroh::endpoint::Builder) -> iroh::endpoint::Builder {
     b.ca_tls_config(iroh::tls::CaTlsConfig::insecure_skip_verify())
 }
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_hidden_address_reaches_nobody() {
-    use iroh::RelayMode;
-    let (map, _, _relay) = iroh::test_utils::run_relay_server().await.unwrap();
-    let open = async |dir: &Path| {
-        let relays = Some(RelayMode::Custom(map.clone()));
-        Node::open(Options { dir: dir.into(), local_only: true, network: Some(any_certificate), relays }).await.unwrap()
-    };
-    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let (a, b) = (open(da.path()).await, open(db.path()).await);
+/// Like a network that lets nothing through but web pages.
+fn no_direct_way(b: iroh::endpoint::Builder) -> iroh::endpoint::Builder {
+    any_certificate(b).clear_ip_transports()
+}
+type Network = fn(iroh::endpoint::Builder) -> iroh::endpoint::Builder;
+async fn with_relay(dir: &Path, map: &iroh::RelayMap, network: Network) -> Node {
+    let relays = Some(iroh::RelayMode::Custom(map.clone()));
+    Node::open(Options { dir: dir.into(), local_only: true, network: Some(network), relays }).await.unwrap()
+}
+/// In tests, a link holds the address the app would give out.
+async fn shared(n: &Node) -> String {
+    use base64::Engine;
+    let link = call(n, "invite", json!({})).await["link"].as_str().unwrap().to_string();
+    let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(link.rsplit('/').next().unwrap()).unwrap();
+    serde_json::from_slice::<Value>(&raw).unwrap()["addr"]["addrs"].to_string()
+}
+async fn two_with_relay(da: &Path, db: &Path, map: &iroh::RelayMap, bobs: Network) -> (Node, Node) {
+    let (a, b) = (with_relay(da, map, any_certificate).await, with_relay(db, map, bobs).await);
     for (n, name) in [(&a, "Ann"), (&b, "Bob")] {
         call(n, "setup", json!({"name": name, "email": format!("{name}@example.com")})).await;
+        until("the relay", || async { shared(n).await.contains("Relay").then_some(()) }).await;
+        assert!(!shared(n).await.contains("Ip"), "{}", shared(n).await);
     }
-    // In tests, a link holds the address the app would give out.
-    let shared = async || {
-        use base64::Engine;
-        let link = call(&a, "invite", json!({})).await["link"].as_str().unwrap().to_string();
-        let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(link.rsplit('/').next().unwrap()).unwrap();
-        serde_json::from_slice::<Value>(&raw).unwrap()["addr"]["addrs"].to_string()
-    };
-    let with_relay = || async { shared().await.contains("Relay").then_some(()) };
-    until("the relay", with_relay).await;
-    assert!(shared().await.contains("Ip"), "{}", shared().await);
+    (a, b)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn friends_connect_directly_once_both_agree() {
+    let (map, _, _relay) = iroh::test_utils::run_relay_server().await.unwrap();
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (a, b) = two_with_relay(da.path(), db.path(), &map, any_certificate).await;
     let (a_id, b_id) = befriend(&a, &b).await;
     let direct = |want: bool| {
         let (a, b) = (&a, &b);
         move || async move { (friend(a).await?["direct"] == want && friend(b).await?["direct"] == want).then_some(()) }
     };
     until("a direct path", direct(true)).await;
-
-    // Ann hides. Bob still knows her old address, and yet they only meet at the relay.
-    call(&a, "hide_ip", json!({"on": true})).await;
-    until("the relay again", with_relay).await;
-    assert!(!shared().await.contains("Ip"), "{}", shared().await);
-    until("a relayed path", direct(false)).await;
-    call(&a, "send", json!({"id": b_id, "text": "hidden hello"})).await;
+    assert!(friend(&a).await.unwrap()["trouble"].is_null());
+    call(&a, "send", json!({"id": b_id, "text": "hello"})).await;
     until("delivery", || async { (texts(&a, &b_id).await.last()?.1 == "delivered").then_some(()) }).await;
 
-    // What the two call engines tell each other has no address either, in both directions.
+    // What the two call engines tell each other has no address in it, in both directions.
     let sdp = "v=0\r\nc=IN IP4 203.0.113.7\r\na=candidate:1 1 udp 2 203.0.113.7 5000 typ host\r\na=mid:0\r\n";
     for (from, to, id) in [(&a, &b, &b_id), (&b, &a, &a_id)] {
         let mut events = to.events();
@@ -458,17 +460,72 @@ async fn a_hidden_address_reaches_nobody() {
         };
         assert_eq!(got, "v=0\r\nc=IN IP4 0.0.0.0\r\na=mid:0\r\n");
     }
-    for _ in 0..30 {
-        assert_ne!(friend(&b).await.unwrap()["direct"], true);
+
+    // Someone who has not agreed yet stays apart, and nothing is sent.
+    call(&a, "set_friend", json!({"id": b_id, "agreed": false})).await;
+    until("no direct path", direct(false)).await;
+    assert_eq!(friend(&a).await.unwrap()["trouble"], "agree");
+    call(&b, "send", json!({"id": a_id, "text": "are you there?"})).await;
+    for _ in 0..50 {
+        assert!(friend(&b).await.unwrap()["direct"] == false && texts(&b, &a_id).await.last().unwrap().1 == "waiting");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    call(&a, "set_friend", json!({"id": b_id, "agreed": true})).await;
+    until("late delivery", || async { (texts(&b, &a_id).await.last()?.1 == "delivered").then_some(()) }).await;
+}
 
-    // It is still on after a restart, and can be switched off again.
-    a.close().await;
-    drop(a);
-    let a = open(da.path()).await;
-    assert_eq!(call(&a, "state", Value::Null).await["hide_ip"], true);
-    until("both back", || async { (friend(&a).await?["direct"] == false && friend(&b).await?["online"] == true).then_some(()) }).await;
-    call(&a, "hide_ip", json!({"on": false})).await;
-    until("a direct path again", || async { (friend(&a).await?["direct"] == true).then_some(()) }).await;
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_direct_path_nothing_is_sent() {
+    let (map, _, _relay) = iroh::test_utils::run_relay_server().await.unwrap();
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (a, b) = two_with_relay(da.path(), db.path(), &map, no_direct_way).await;
+    let (a_id, b_id) = befriend(&a, &b).await;
+    call(&a, "send", json!({"id": b_id, "text": "hello"})).await;
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    call(&a, "send", json!({"id": b_id, "text": "", "image": {"name": "dot.png", "mime": "image/png", "w": 1, "h": 1, "data": png}})).await;
+    let signal = json!({"id": b_id, "call": "c", "kind": "offer", "data": {"sdp": "x"}});
+    assert!(a.handle("signal", signal).await.unwrap_err().to_string().contains("no direct connection"));
+    // Long enough for both to have tried, and to say why.
+    let mut why = (Value::Null, Value::Null);
+    for _ in 0..450 {
+        let (x, y) = (friend(&a).await.unwrap(), friend(&b).await.unwrap());
+        assert!(x["direct"] == false && y["direct"] == false);
+        assert!(texts(&a, &b_id).await.iter().all(|t| t.1 == "waiting") && texts(&b, &a_id).await.is_empty());
+        why = (x["trouble"].clone(), y["trouble"].clone());
+        if !why.0.is_null() && !why.1.is_null() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(why, (json!("unknown"), json!("blocked")));
+
+    // Bob moves to another network. Everything that waited arrives.
+    b.close().await;
+    drop(b);
+    let b = with_relay(db.path(), &map, any_certificate).await;
+    until("late delivery", || async { texts(&a, &b_id).await.iter().all(|t| t.1 == "delivered").then_some(()) }).await;
+    assert_eq!(texts(&b, &a_id).await.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn connected_friends_chat_on_without_the_relay() {
+    let (map, _, relay) = iroh::test_utils::run_relay_server().await.unwrap();
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (a, b) = two_with_relay(da.path(), db.path(), &map, any_certificate).await;
+    let (_, b_id) = befriend(&a, &b).await;
+    until("a direct path", || async { (friend(&a).await?["direct"] == true && friend(&b).await?["direct"] == true).then_some(()) }).await;
+    assert_eq!(call(&a, "state", Value::Null).await["no_helper"], false);
+    relay.shutdown().await.unwrap();
+    // And the app says that new friends can't be found right now.
+    for n in 0.. {
+        call(&a, "send", json!({"id": b_id, "text": format!("still here {n}")})).await;
+        until("delivery without the relay", || async { (texts(&a, &b_id).await.last()?.1 == "delivered").then_some(()) }).await;
+        if call(&a, "state", Value::Null).await["no_helper"] == true {
+            break;
+        }
+        assert!(n < 60, "the app does not notice");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    let f = friend(&a).await.unwrap();
+    assert!(f["direct"] == true && f["online"] == true && f["trouble"].is_null(), "{f}");
 }

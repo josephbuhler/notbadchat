@@ -59,4 +59,7 @@ export function AiChoice({ ai, f }: { ai: Ai; f: Friend }) {
   );
 }
 
+/** What both agree to when they become friends. */
+export const IpNote = () => <small>You agree that you two can see each other's IP address, which shows roughly where you are. People who aren't your friends can't.</small>;
+
 export const Fail = ({ text }: { text: string }) => (text ? <p className="error" role="alert">{text}</p> : null);

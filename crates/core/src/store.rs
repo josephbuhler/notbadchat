@@ -80,9 +80,18 @@ pub struct Friend {
     /// The person compared safety numbers with this friend. The number comes from both keys, and `id` is their key,
     /// so this can never carry over to someone else.
     pub verified: bool,
+    /// The person agreed that this friend sees their IP address. None for friends from before 0.1.6, who already could.
+    /// False for someone who hid it then, until they agree.
+    pub agreed: Option<bool>,
+    /// Their app can connect directly. None until they have connected to a version of ours that asks.
+    pub directs: Option<bool>,
 }
 
 impl Friend {
+    /// A friend, who may have our IP address. Nobody else ever gets it.
+    pub fn open(&self) -> bool {
+        self.state == FriendState::Friend && self.agreed != Some(false)
+    }
     pub fn access(&self, ai: &AiLabel) -> AiAccess {
         self.ais.get(&ai.id).copied().unwrap_or_default()
     }

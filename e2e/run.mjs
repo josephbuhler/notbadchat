@@ -45,10 +45,10 @@ try {
   await button(a, "Close").click();
   await button(b, "Add a friend").first().click();
   await b.getByLabel("Friend's link").fill(url);
-  await button(b, "Add").click();
+  await button(b, "Agree and add").click();
   await a.getByText("Maya wants to be friends").waitFor();
   await a.screenshot({ path: join(shots, "3-request.png") });
-  await button(a, "Accept").click();
+  await button(a, "Agree and accept").click();
   for (const p of [a, b]) await p.getByText("Online · direct connection").waitFor();
 
   await b.getByLabel("Message Joe").fill("Are we still on for Friday?");
@@ -238,14 +238,13 @@ try {
   await button(a, "End").click();
   await a.locator(".call").waitFor({ state: "detached" });
 
-  // No direct path: the call goes over the same connection as chat.
-  for (const p of [a, b]) await p.evaluate(() => { window.noDirect = true; });
+  // And a video call from the other screen.
   await button(a, "Video").click();
   await button(b, "Answer").click();
   await Promise.all([playing(a), playing(b)]);
   await a.waitForTimeout(2000);
   const size = (p) => p.evaluate(() => { const v = document.querySelector("video.theirs"); return `${v.videoWidth}x${v.videoHeight} at ${v.currentTime.toFixed(1)}s, ${v.getVideoPlaybackQuality().totalVideoFrames} frames`; });
-  console.log("Call without a direct path:", await size(a), "|", await size(b));
+  console.log("Second video call:", await size(a), "|", await size(b));
   await button(a, "End").click();
   await b.locator(".call").waitFor({ state: "detached" });
 

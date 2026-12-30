@@ -17,6 +17,9 @@ export interface Message {
   reply?: Message | null;
   reactions?: { mine: string[]; theirs: string[] };
 }
+/** agree: you hid your IP address before and have not agreed yet. old: their app is too old. blocked and strict: this
+    network stands in the way. helper: the helper that introduces friends is out of reach. */
+export type Trouble = "agree" | "old" | "blocked" | "strict" | "unknown" | "helper";
 export interface Friend extends Profile {
   id: string; state: "pending_out" | "pending_in" | "friend" | "blocked";
   ais: Record<string, { send: AiSend; read: boolean }>; mute_ai: boolean; ai_muted_by_them: boolean;
@@ -24,11 +27,13 @@ export interface Friend extends Profile {
   reacts: boolean | null;
   /** You compared safety numbers with them. */
   verified: boolean;
-  /** You hide your IP address. */
-  hidden: boolean;
-  online: boolean; direct: boolean | null; unread: number; waiting: number; approval: string | null; last: Message | null;
+  /** There is a direct connection. Chats and calls use no other. */
+  direct: boolean;
+  /** Why there is none, once the app has tried for a while. */
+  trouble: Trouble | null;
+  online: boolean; unread: number; waiting: number; approval: string | null; last: Message | null;
 }
-export interface State { ready: boolean; me: Profile | null; hide_ip: boolean; locked: string | null }
+export interface State { ready: boolean; me: Profile | null; locked: string | null }
 /** Half of a safety number, from one person's key. */
 export interface Half { digits: string[]; mine: boolean }
 export type AppEvent =

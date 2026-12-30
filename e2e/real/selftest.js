@@ -54,14 +54,14 @@
   }
   const add = Real.prototype.addIceCandidate;
   Real.prototype.addIceCandidate = function (c) { this.tunnelPort = Number(c?.candidate?.split(" ")[5]); return add.call(this, c).then(() => mark(`tunnel ${c?.candidate} added`), (e) => { mark(`tunnel ${c?.candidate} refused: ${e}`); throw e; }); };
-  let hiding = false;
   async function inCall(name, video) {
     await until(`${name} to connect`, () => /\d:\d\d/.test(document.querySelector(".caller")?.innerText ?? ""), 60);
     await until(`${name} to carry media`, async () => { const s = await stats(); return s.audio > 100 && (!video || s.video > 40); }, 60);
     await wait(8000);
     const s = await stats(), way = s.remote === s.tunnel ? "chat connection" : "direct";
     await log("CALL", { name, ...s, way });
-    if (hiding && way === "direct") throw new Error("a hidden address was used");
+    if (way === "direct") throw new Error("the call went around the app's own connection");
+    if (!(await friend()).direct) throw new Error("the connection is not direct");
   }
   /** Not in front, the app rings in its popup and not in this page, so this does what the popup's button does. */
   const answer = () => until("the call to ring", () => {
@@ -88,8 +88,11 @@
 
   const set = Real.prototype.setRemoteDescription;
   Real.prototype.setRemoteDescription = function (d) {
-    mark(`${d.type} with ${d.sdp.match(/a=candidate:.*/g)?.join(" | ")}`);
-    return set.call(this, window.noDirect ? { type: d.type, sdp: d.sdp.replace(/a=candidate:.*\r\n/g, "") } : d);
+    const at = d.sdp.match(/a=candidate:.*/g)?.join(" | ");
+    mark(`${d.type} with ${at}`);
+    // The popup's copy stays inside this computer and needs them.
+    if (at && pcs.includes(this)) throw new Error("an address was sent");
+    return set.call(this, d);
   };
   function type(label, text) {
     const i = document.querySelector(`[aria-label="${label}"]`);
@@ -119,9 +122,9 @@
     await until("the main screen", () => button("Add a friend"));
     if (host) {
       await log("LINK", (await until("the link", () => api("invite").catch(() => null))).link);
-      await press("Accept", 3000);
+      await press("Agree and accept", 3000);
     } else await api("add_friend", { link });
-    const f = await until("the friend online", async () => { const x = await friend(); return x?.state === "friend" && x.online && x; }, 180);
+    const f = await until("a direct connection to the friend", async () => { const x = await friend(); return x?.state === "friend" && x.direct && x; }, 180);
     const say = (text) => api("send", { id: f.id, text });
     // Both sides wait here, so neither calls before the other is ready.
     const meet = async (point) => { await say(point); await got(f.id, point); };
@@ -155,17 +158,6 @@
     }
     await talk("video call", "Video", host);
     await talk("voice call", "Voice", !host);
-    window.noDirect = true;
-    await talk("video call without a direct path", "Video", !host);
-    // The host hides its IP address. Nothing but the app itself keeps the call off the direct path now.
-    window.noDirect = false;
-    await meet("hiding next");
-    await wait(3000);
-    if (host) await api("hide_ip", { on: true });
-    hiding = true;
-    await until("the friend through a relay", async () => { const x = await friend(); return x.online && x.direct === false; }, 120);
-    await log("HIDDEN", { relayed: true });
-    await talk("video call with a hidden address", "Video", host);
     await meet("bye");
     await wait(3000);
     await log(failed ? "FAIL" : "DONE", `${failed} calls failed`);

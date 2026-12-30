@@ -3,7 +3,9 @@
 //! Each side opens one long-lived "control" stream for everything small, so order is kept, and one
 //! short stream per image, so a big image never delays a ringing call.
 use crate::{
-    checks, hide,
+    checks,
+    direct::Direct,
+    hide,
     node::{Inner, check_ai_name, now},
     store::{AiLabel, Author, Body, FriendState, ImageInfo, Message, MsgState, Profile, Reaction},
 };
@@ -70,6 +72,12 @@ pub enum Wire {
         /// The sender understands `React`. An app that does not would drop the connection over it.
         #[serde(default)]
         reacts: bool,
+        /// The sender understands `direct`. Apps before 0.1.6 leave out both, and ignore them.
+        #[serde(default)]
+        directs: bool,
+        /// The way to a direct connection. Only friends are told.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        direct: Option<Direct>,
     },
     Msg(WireMsg),
     Ack { id: String },
@@ -82,12 +90,18 @@ pub enum Wire {
 #[derive(Clone)]
 pub struct Peer {
     pub conn: Connection,
+    /// The one from direct.rs.
+    pub second: bool,
     tx: mpsc::Sender<Wire>,
 }
 
 impl Peer {
     /// Never waits. A friend whose app takes nothing in for this long gets a new connection instead.
     pub fn send(&self, w: Wire) {
+        // The first connection only greets. What is not answered is sent again on a direct one.
+        if !matches!(w, Wire::Hello { .. }) && !self.second && !self.direct() {
+            return;
+        }
         if let Err(mpsc::error::TrySendError::Full(_)) = self.tx.try_send(w) {
             self.conn.close(4u32.into(), b"too much waiting");
         }
@@ -99,9 +113,22 @@ impl Peer {
     pub fn is_friend_now(&self) {
         self.conn.set_receive_window(FRIEND_WINDOW.into());
     }
-    /// True for a direct path, false for a relay, None while unknown.
-    pub fn direct(&self) -> Option<bool> {
-        self.conn.paths().iter().find(|p| p.is_selected()).map(|p| p.is_ip())
+    /// What we send now goes straight to their computer and not to a relay.
+    pub fn direct(&self) -> bool {
+        let paths = self.conn.paths();
+        // For a moment none is selected, while it moves from one to another.
+        match paths.iter().find(|p| p.is_selected()) {
+            Some(p) => p.is_ip(),
+            None => !paths.is_empty() && paths.iter().all(|p| p.is_ip()),
+        }
+    }
+    /// Holds back until nothing of it could go through a relay. direct.rs closes a connection that stays so.
+    async fn wait_direct(&self) -> Result<()> {
+        while !self.direct() {
+            ensure!(self.second && self.conn.close_reason().is_none(), "no longer direct");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Ok(())
     }
 }
 
@@ -123,21 +150,26 @@ async fn read_frame<T: for<'a> Deserialize<'a>>(s: &mut RecvStream, max: impl Fn
     Ok(serde_json::from_slice(&b)?)
 }
 
-pub async fn send_image(conn: &Connection, m: &WireMsg, bytes: &[u8]) -> Result<()> {
-    let mut s = conn.open_uni().await?;
+pub async fn send_image(peer: &Peer, m: &WireMsg, bytes: &[u8]) -> Result<()> {
+    peer.wait_direct().await?;
+    let mut s = peer.conn.open_uni().await?;
     s.write_all(&[IMAGE]).await?;
     write_frame(&mut s, m).await?;
-    s.write_all(bytes).await?;
+    for part in bytes.chunks(16 << 10) {
+        peer.wait_direct().await?;
+        s.write_all(part).await?;
+    }
     s.finish()?;
     Ok(())
 }
 
-/// Runs until the connection closes.
-pub async fn run(inner: Arc<Inner>, conn: Connection) {
-    let id = conn.remote_id().to_string();
+/// Runs until the connection closes. A direct connection has a key of its own, so `owner` says whose it is.
+pub async fn run(inner: Arc<Inner>, conn: Connection, owner: Option<String>) {
+    let second = owner.is_some();
+    let id = owner.unwrap_or_else(|| conn.remote_id().to_string());
     let Some(_place) = inner.take_place(&id) else { return conn.close(5u32.into(), b"busy") };
     let (tx, mut rx) = mpsc::channel::<Wire>(QUEUE);
-    let peer = Peer { conn: conn.clone(), tx };
+    let peer = Peer { conn: conn.clone(), second, tx };
 
     // Someone who never got an invite learns nothing about us, not even our name.
     let known = matches!(inner.friend(&id), Ok(Some(f)) if f.state != FriendState::Blocked);
@@ -148,24 +180,28 @@ pub async fn run(inner: Arc<Inner>, conn: Connection) {
         peer.is_friend_now();
     }
     let writer = {
-        let conn = conn.clone();
+        let peer = peer.clone();
         tokio::spawn(async move {
             let r: Result<()> = async {
-                let mut s = conn.open_uni().await?;
+                let mut s = peer.conn.open_uni().await?;
                 s.write_all(&[CONTROL]).await?;
                 while let Some(w) = rx.recv().await {
+                    if !matches!(w, Wire::Hello { .. }) {
+                        peer.wait_direct().await?;
+                    }
                     write_frame(&mut s, &w).await?;
                 }
                 Ok(())
             }
             .await;
             if r.is_err() {
-                conn.close(1u32.into(), b"write failed");
+                peer.conn.close(1u32.into(), b"write failed");
             }
         })
     };
 
-    let calls = tokio::spawn(inner.clone().carry_calls(id.clone(), conn.clone()));
+    let watch = second.then(|| tokio::spawn(inner.clone().watch_direct(id.clone(), peer.clone())));
+    let calls = tokio::spawn(inner.clone().carry_calls(id.clone(), peer.clone()));
     let greeted = Arc::new(tokio::sync::Notify::new());
     let guard = {
         let (greeted, conn) = (greeted.clone(), conn.clone());
@@ -200,7 +236,7 @@ pub async fn run(inner: Arc<Inner>, conn: Connection) {
                         let m: WireMsg = read_frame(&mut s, || MAX_FRAME).await?;
                         ensure!(m.image.is_some(), "image details are missing");
                         let bytes = tokio::time::timeout(IMAGE_FOR, s.read_to_end(MAX_IMAGE)).await??;
-                        inner.on_message(&id, &peer, m, Some(bytes))
+                        if peer.second || peer.direct() { inner.on_message(&id, &peer, m, Some(bytes)) } else { Ok(()) }
                     }
                     _ => bail!("unknown stream"),
                 }
@@ -215,6 +251,9 @@ pub async fn run(inner: Arc<Inner>, conn: Connection) {
     guard.abort();
     writer.abort();
     calls.abort();
+    if let Some(w) = watch {
+        w.abort();
+    }
     inner.drop_peer(&id, conn.stable_id());
 }
 
@@ -254,9 +293,13 @@ fn checked_label(a: AiLabel) -> Result<AiLabel> {
 
 impl Inner {
     fn on_wire(self: &Arc<Self>, id: &str, peer: &Peer, w: Wire) -> Result<()> {
+        // Theirs may see a direct path a moment before ours does. The first connection never has one.
+        if !matches!(w, Wire::Hello { .. }) && !peer.second && !peer.direct() {
+            return Ok(());
+        }
         match w {
-            Wire::Hello { profile, addr, accepted, token, mute_ai, reacts } => {
-                self.on_hello(id, peer, profile, addr, accepted, token, mute_ai, reacts)
+            Wire::Hello { profile, addr, accepted, token, mute_ai, reacts, directs, direct } => {
+                self.on_hello(id, peer, profile, addr, accepted, token, mute_ai, reacts, directs, direct)
             }
             Wire::Msg(m) => self.on_message(id, peer, m, None),
             Wire::Ack { id: msg } => {
@@ -279,10 +322,8 @@ impl Inner {
                             return Ok(());
                         }
                     }
-                    // Our call engine would knock on every address in here, and so show them ours.
-                    if self.hidden() {
-                        hide::call_addresses(&mut data);
-                    }
+                    // Our call engine would knock on every address in here. Calls go over our own direct connection only.
+                    hide::call_addresses(&mut data);
                     self.emit(json!({"type": "signal", "peer": id, "call": call, "kind": kind, "data": data}));
                 }
                 Ok(())

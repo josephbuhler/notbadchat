@@ -1,23 +1,21 @@
-import { CloudOff, HardDrive, Link, Phone, Route, Server, TriangleAlert, Users, Waypoints, type LucideIcon } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
-import { call, type State } from "./api";
+import { CloudOff, HardDrive, Link, Route, Server, TriangleAlert, Users, Waypoints, type LucideIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { AiIcon, Dialog, Title } from "./parts";
 
 const Row = ({ icon: I, who, children }: { icon: LucideIcon; who: string; children: ReactNode }) => <li><I /><span><b>{who}</b><small>{children}</small></span></li>;
 
 /** What the app does and who can see what, in plain words. Change it whenever README's "What it protects" changes. */
 export function How({ onClose }: { onClose: () => void }) {
-  const [hide, setHide] = useState(false);
-  useEffect(() => void call<State>("state").then((s) => setHide(s.hide_ip), () => {}), []);
   return (
     <Dialog title="How it works" onClose={onClose}>
       <section className="stack">
         <Title icon={Route}>App to app</Title>
-        <div className="routes" role="img" aria-label="Your app reaches your friend's app straight, or through a relay">
-          {!hide && <div><i>You</i><hr /><i>Friend</i></div>}
-          <div><i>You</i><hr /><em>Relay</em><hr /><i>Friend</i></div>
+        <div className="routes" role="img" aria-label="Chats and calls go straight to your friend's app. Only introductions go through a helper">
+          <div><small>Chats and calls</small><i>You</i><hr /><i>Friend</i></div>
+          <div><small>Introductions</small><i>You</i><hr /><em>Helper</em><hr /><i>Friend</i></div>
         </div>
-        <p>{hide ? "You hide your IP address, so messages and calls always go through a public relay. Only your two apps can read them." : "Messages and calls go straight to your friend's app when they can, and through a public relay when they can't. Either way, only your two apps can read them."}</p>
+        <p>Messages and calls only go straight to your friend's computer, and only your two apps can read them. If there is no direct way, they wait.</p>
+        <p>A free public helper lets the two apps find each other. It passes on friend requests, names and photos, locked so it can't read them. It never carries a chat or a call.</p>
       </section>
       <section className="stack">
         <Title icon={HardDrive}>On your computer</Title>
@@ -27,14 +25,13 @@ export function How({ onClose }: { onClose: () => void }) {
         <Title icon={Users}>Who can see what</Title>
         <ul className="sees">
           <Row icon={CloudOff} who="The makers of NotBadChat">Nothing. There is no NotBadChat server.</Row>
-          <Row icon={Users} who="Your friends">What you send them, your name, email and photo, and when you are online. {hide ? "Not your IP address, unless they saw it before you hid it." : "Your IP address too."}</Row>
-          <Row icon={Link} who="Anyone with your invite link">Your name and when you are online{hide ? "" : ", and maybe your IP address"}. Your email and photo only once you accept them.</Row>
-          <Row icon={Waypoints} who="iroh, who run the relay">Your IP address, and which apps look for each other and connect, and when. Never what you say.</Row>
-          <Row icon={Phone} who="Cloudflare and Google">{hide ? "Nothing from you, while you hide your IP address." : "Your IP address when you start or answer a call. They help the two apps find each other."}</Row>
+          <Row icon={Users} who="Your friends">What you send them, your name, email and photo, and when you are online. Your IP address too, which is how the two computers reach each other.</Row>
+          <Row icon={Link} who="Anyone with your invite link">Your name and when you are online. Not your IP address. Your email and photo only once you accept them.</Row>
+          <Row icon={Waypoints} who="iroh, who run the helper">Your IP address, and which apps look for each other, and when. Never your chats or calls.</Row>
           <Row icon={AiIcon} who="AIs you add in Settings">Only messages to and from that AI, unless you let it read a whole chat.</Row>
           <Row icon={Server} who="GitHub">Your IP address when the app looks for updates.</Row>
         </ul>
-        <small>An IP address shows your internet provider and roughly where you are, not your street.</small>
+        <small>An IP address shows your internet provider and roughly where you are, not your street. Someone you remove or block gets no new one, but may remember the old one.</small>
       </section>
       <section className="stack">
         <Title icon={TriangleAlert}>Good to know</Title>
