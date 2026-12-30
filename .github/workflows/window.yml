@@ -1,0 +1,54 @@
+name: Window
+# The app's own title bar on real machines: drag, resize, double-click, the three buttons, snap layouts.
+on:
+  workflow_dispatch:
+  push: { branches: [top-bar] }
+permissions:
+  contents: read
+jobs:
+  window:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, macos-latest]
+    defaults: { run: { shell: bash } }
+    env: { SELFTEST_NAME: Theo }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: Swatinem/rust-cache@v2
+        with: { key: "${{ runner.os }}-${{ runner.arch }}" }
+      - run: npm ci
+      - run: rustc -vV && node scripts/sidecar.mjs --debug
+      - run: npx tauri build --debug --features selftest ${{ runner.os == 'macOS' && '--bundles app' || '--no-bundle' }}
+      - name: Use the title bar
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:SELFTEST_LOG = "$env:RUNNER_TEMP\selftest.log"; $env:NOTBADCHAT_DIR = "$env:RUNNER_TEMP\data"
+          ./e2e/real/window.ps1 (Resolve-Path target/debug/notbadchat-app.exe)
+      - name: Use the title bar
+        if: runner.os == 'macOS'
+        run: |
+          source .github/shot.sh
+          brew install -q cliclick > /dev/null 2>&1
+          app=target/debug/bundle/macos/NotBadChat.app
+          open $app --env SELFTEST_LOG=/tmp/selftest.log --env SELFTEST_NAME=Theo > /dev/null 2>&1 &
+          for _ in $(seq 90); do grep -qE '^(LINK|FAIL)' /tmp/selftest.log 2>/dev/null && break; sleep 1; done
+          cat /tmp/selftest.log
+          tell() { osascript -e "tell application \"System Events\" to tell (first process whose bundle identifier is \"app.notbadchat.desktop\") to $1"; }
+          rect() { echo "$(tell 'get {position, size} of window 1' | tr -d ' ')"; }
+          failed=0; check() { if [ "$2" ]; then echo "ok   $1 $3"; else echo "FAIL $1 $3"; failed=1; fi; }
+          tell 'set frontmost to true'; tell 'set size of window 1 to {800, 560}'; tell 'set position of window 1 to {100, 80}'; sleep 1
+          a=$(rect); echo "$a"; shot mac-1-app
+          cliclick -e 200 dd:400,100 dm:430,115 dm:460,130 du:460,130; sleep 1; b=$(rect)
+          check 'dragging the bar moves the window' "$([ "$b" = 160,110,800,560 ] && echo y)" "$a to $b"
+          tell 'set position of window 1 to {100, 80}'; sleep 1
+          cliclick dc:400,100; sleep 2; b=$(rect); shot mac-2-double-click
+          check 'double-click fills the screen' "$([ "$b" != "$a" ] && echo y)" "$a to $b"
+          pkill -f notbadchat-app || true
+          exit $failed

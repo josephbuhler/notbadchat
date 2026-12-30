@@ -19,6 +19,7 @@ export interface Friend extends Profile {
 }
 export type AppEvent =
   | { type: "friends" }
+  | { type: "update" }
   | { type: "messages"; peer: string; incoming?: Message }
   | { type: "request" | "approval"; peer: string; from: string }
   | { type: "signal"; peer: string; call: string; kind: string; data: any };
@@ -45,6 +46,11 @@ export function onEvent(f: (e: AppEvent) => void): () => void {
 }
 
 export const cliPath = (): Promise<string> => (isTauri() ? invoke<string>("cli_path") : Promise.resolve("notbadchat"));
+
+/** The new version that is downloaded and waiting, if any. In a test browser, ?update stands in for one. */
+export const updateReady = (): Promise<string | null> =>
+  isTauri() ? invoke<string | null>("update_ready") : Promise.resolve(new URLSearchParams(location.search).get("update"));
+export const installUpdate = (): Promise<void> => (isTauri() ? invoke("update_install") : Promise.resolve());
 
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 

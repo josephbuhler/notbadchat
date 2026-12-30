@@ -22,7 +22,8 @@ async function person(i, name, colorScheme) {
   const p = await ctx.newPage();
   p.setDefaultTimeout(15000);
   p.on("pageerror", (e) => { console.error(name, e); process.exitCode = 1; });
-  await p.goto(hosts[i].url);
+  // One of the two has a new version waiting.
+  await p.goto(hosts[i].url + (i === 1 ? "/?update=9.9.9" : ""));
   if (i === 0) await p.screenshot({ path: join(shots, "1-setup.png") });
   await p.getByLabel("Your name").fill(name);
   await p.getByLabel("Your email").fill(`${name.toLowerCase()}@example.com`);
@@ -131,8 +132,11 @@ try {
   await b.locator(".lightbox img").waitFor();
   await b.keyboard.press("Escape");
 
+  await button(b, "Restart to update").waitFor();
+  assert.equal(await button(a, "Restart to update").count(), 0);
   await button(a, "Video").click();
   await button(b, "Answer").waitFor();
+  assert.equal(await button(b, "Restart to update").count(), 0, "no update may interrupt a call");
   await b.screenshot({ path: join(shots, "9-ringing.png") });
   await button(b, "Answer").click();
   await Promise.all([playing(a), playing(b)]);
