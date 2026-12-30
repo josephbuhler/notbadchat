@@ -53,8 +53,9 @@ jobs:
           pkill -f notbadchat-app || true
           exit $failed
       - run: cargo build -p notbadchat-devhost
+        if: ${{ !cancelled() }}
       - name: Get a call
-        if: runner.os == 'Windows'
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
         continue-on-error: true
         timeout-minutes: 5
         shell: pwsh
@@ -62,7 +63,7 @@ jobs:
           $s = 'pwsh -NoProfile -File e2e/real/screen.ps1'
           node e2e/real/popup.mjs target/debug/notbadchat-app.exe "$s cover" "$s click" "$s shot"
       - name: Get a call
-        if: runner.os == 'macOS'
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
         continue-on-error: true
         timeout-minutes: 5
         run: |

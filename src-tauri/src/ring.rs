@@ -1,5 +1,5 @@
-//! What tells you about a call or a message: NotBadChat's own sounds, and a small call popup in the corner
-//! of the screen while the main window is not the one in use.
+//! What tells you about a call or a message: NotBadChat's own sounds, and a small popup in the corner of the
+//! screen. It rings while the main window is not the one in use, and holds the call while that window is away.
 use crate::show;
 use serde_json::Value;
 use std::{
@@ -9,11 +9,10 @@ use std::{
     },
     time::Duration,
 };
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder, async_runtime::spawn};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder, async_runtime::spawn};
 
-// The size of .ringing in ui/src/styles.css.
+// As wide as .popup in ui/src/styles.css. The page says how high it is.
 const WIDTH: f64 = 344.0;
-const HEIGHT: f64 = 144.0;
 const GAP: f64 = 16.0;
 /// A little longer than ui/src/call.ts rings, in case the page is asleep.
 const RING_FOR: Duration = Duration::from_secs(55);
@@ -25,20 +24,22 @@ struct Call {
     video: bool,
 }
 
-/// What the main window is doing. It starts as busy, until its page can answer a call.
+/// What the main window is doing.
 #[derive(Clone, PartialEq, Default)]
 enum State {
+    /// Its page can't answer a call yet.
     #[default]
-    Busy,
+    Starting,
     Free,
     Ringing(Call),
+    InCall(Call),
 }
 
 #[derive(Default)]
 pub struct Ring {
     state: Mutex<State>,
     silent: AtomicBool,
-    popup: tokio::sync::Mutex<Option<(String, WebviewWindow)>>,
+    popup: tokio::sync::Mutex<Option<(State, WebviewWindow)>>,
     opened: AtomicU32,
 }
 
@@ -95,7 +96,7 @@ pub async fn call_state(app: AppHandle, state: String, id: String, peer: String,
         "in" => set(&app, State::Ringing(Call { id, peer, video })),
         "off" => set(&app, State::Free),
         _ => {
-            set(&app, State::Busy);
+            set(&app, State::InCall(Call { id, peer, video }));
             if state == "out" { play(&app, Sound::Calling) } else { stop(&app) }
         }
     }
@@ -109,9 +110,10 @@ pub async fn set_sounds(app: AppHandle, on: bool) {
     }
 }
 
-/// The popup has drawn itself, so it can be seen without a blank moment.
+/// The popup has drawn itself this high, so it can be seen without a blank moment. It says so again when that changes.
 #[tauri::command]
-pub async fn popup_ready(window: WebviewWindow) {
+pub async fn popup_ready(window: WebviewWindow, height: f64) {
+    let _ = fit(&window, height);
     let _ = window.show();
     #[cfg(feature = "selftest")]
     {
@@ -124,49 +126,79 @@ pub async fn popup_ready(window: WebviewWindow) {
 
 #[tauri::command]
 pub async fn popup_choice(app: AppHandle, answer: bool) {
-    set(&app, State::Busy);
+    let now = app.state::<Ring>().state.lock().unwrap().clone();
+    if let State::Ringing(c) = now {
+        set(&app, if answer { State::InCall(c) } else { State::Free });
+    }
     if answer {
         show(&app);
     }
     let _ = app.emit_to("main", "call-choice", answer);
 }
 
-/// Opens or closes the popup, so that it is there only while a call rings and the main window is not in front.
+#[tauri::command]
+pub async fn popup_open_app(app: AppHandle) {
+    show(&app);
+}
+
+/// Carries what the two pages tell each other: what the call looks like, one way, and what was clicked, the other way.
+#[tauri::command]
+pub async fn popup_say(app: AppHandle, window: WebviewWindow, message: Value) {
+    let _ = app.emit(if window.label() == "main" { "to-popup" } else { "from-popup" }, message);
+}
+
+/// Whether a call rings or goes on. Without one, moving the window needs no thought about the popup.
+pub fn wanted(app: &AppHandle) -> bool {
+    matches!(*app.state::<Ring>().state.lock().unwrap(), State::Ringing(_) | State::InCall(_))
+}
+
+/// Opens or closes the popup, so that it is there only while it is needed.
 pub fn place(app: &AppHandle) {
     let app = app.clone();
     // Not on the main thread: Windows can't open a window from inside its own events.
     spawn(async move {
-        let ring = app.state::<Ring>();
-        let mut popup = ring.popup.lock().await;
-        let front = app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false));
-        let want = match &*ring.state.lock().unwrap() {
-            State::Ringing(c) if !front => Some(c.clone()),
-            _ => None,
-        };
-        if popup.as_ref().map(|p| &p.0) == want.as_ref().map(|c| &c.id) {
-            return;
-        }
-        if let Some((_, w)) = popup.take() {
-            let _ = w.destroy();
-        }
-        if let Some(c) = want {
-            let n = ring.opened.fetch_add(1, Relaxed);
-            match open(&app, &c, n) {
-                Ok(w) => *popup = Some((c.id, w)),
-                // The call must never be missed, so the main window comes forward instead.
-                Err(_) => show(&app),
-            }
-        }
+        place_now(&app).await;
+        // A Mac takes a moment to put a window away, and says nothing when it is done.
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        place_now(&app).await;
     });
 }
 
-fn open(app: &AppHandle, c: &Call, n: u32) -> tauri::Result<WebviewWindow> {
+async fn place_now(app: &AppHandle) {
+    let ring = app.state::<Ring>();
+    let mut popup = ring.popup.lock().await;
+    let main = app.get_webview_window("main");
+    let front = main.as_ref().is_some_and(|w| w.is_focused().unwrap_or(false));
+    let away = main.as_ref().is_some_and(|w| w.is_minimized().unwrap_or(false) || !w.is_visible().unwrap_or(true));
+    let state = ring.state.lock().unwrap().clone();
+    let want = match &state {
+        State::Ringing(c) if !front => Some(c),
+        State::InCall(c) if away => Some(c),
+        _ => None,
+    };
+    if popup.as_ref().map(|p| &p.0) == want.map(|_| &state) {
+        return;
+    }
+    if let Some((_, w)) = popup.take() {
+        let _ = w.destroy();
+        let _ = app.emit("from-popup", serde_json::json!({"type": "gone"}));
+    }
+    if let Some(c) = want {
+        match open(app, c, matches!(state, State::Ringing(_)), ring.opened.fetch_add(1, Relaxed)) {
+            Ok(w) => *popup = Some((state, w)),
+            // The call must never be missed, so the main window comes forward instead.
+            Err(_) => show(app),
+        }
+    }
+}
+
+fn open(app: &AppHandle, c: &Call, rings: bool, n: u32) -> tauri::Result<WebviewWindow> {
     // Both are plain letters and digits, but nothing from a friend goes into an address unchecked.
     let peer: String = c.peer.chars().filter(|c| c.is_ascii_alphanumeric() || "-_".contains(*c)).collect();
-    let url = format!("index.html?ringing={peer}&video={}", c.video);
+    let url = format!("index.html?popup={}&peer={peer}&video={}", if rings { "ring" } else { "call" }, c.video);
     let mut b = WebviewWindowBuilder::new(app, format!("call-{n}"), WebviewUrl::App(url.into()))
-        .title("Incoming call")
-        .inner_size(WIDTH, HEIGHT)
+        .title(if rings { "Incoming call" } else { "Call" })
+        .inner_size(WIDTH, 144.0)
         .resizable(false)
         .maximizable(false)
         .minimizable(false)
@@ -185,19 +217,31 @@ fn open(app: &AppHandle, c: &Call, n: u32) -> tauri::Result<WebviewWindow> {
     if let Some(args) = app.config().app.windows.first().and_then(|w| w.additional_browser_args.as_ref()) {
         b = b.additional_browser_args(args);
     }
-    let w = b.build()?;
-    if let Some(m) = app.primary_monitor()? {
+    b.build()
+}
+
+/// Sets the height. The first time, it also puts the popup in the corner. Later it stays where it was dragged.
+fn fit(w: &WebviewWindow, height: f64) -> tauri::Result<()> {
+    let (height, was) = (height.clamp(100.0, 600.0), w.inner_size()?);
+    let k = w.scale_factor()?;
+    w.set_size(LogicalSize::new(WIDTH, height))?;
+    if w.is_visible()? {
+        if cfg!(windows) {
+            let at = w.outer_position()?;
+            w.set_position(PhysicalPosition::new(at.x, at.y + was.height as i32 - (height * k) as i32))?;
+        }
+    } else if let Some(m) = w.primary_monitor()? {
         // Where each computer shows its own notifications: top right on a Mac, bottom right on Windows.
         let (area, k) = (m.work_area(), m.scale_factor());
         let x = area.position.x + area.size.width as i32 - ((WIDTH + GAP) * k) as i32;
         let y = if cfg!(target_os = "macos") {
             area.position.y + (GAP * k) as i32
         } else {
-            area.position.y + area.size.height as i32 - ((HEIGHT + GAP) * k) as i32
+            area.position.y + area.size.height as i32 - ((height + GAP) * k) as i32
         };
         w.set_position(PhysicalPosition::new(x, y))?;
     }
-    Ok(w)
+    Ok(())
 }
 
 /// Made by scripts/sounds.mjs.

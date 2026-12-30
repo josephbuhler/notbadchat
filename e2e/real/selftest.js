@@ -21,12 +21,14 @@
   const got = (id, text) => until(`message "${text}"`, async () => (await api("messages", { id })).find((m) => !m.out && m.text === text), 120);
 
   // What really arrived: sound and pictures, and which way they came.
-  const pcs = [];
+  const pcs = [], copies = [];
   let trace = [];
   const mark = (t) => trace.push(`${(performance.now() / 1000).toFixed(1)}s ${t}`);
   const Real = window.RTCPeerConnection;
   window.RTCPeerConnection = class extends Real { constructor(...a) {
       super(...a);
+      // The popup's copy of the picture stays inside this computer, and is made without servers.
+      if (!a.length) return void copies.push(this);
       pcs.push(this);
       this.addEventListener("iceconnectionstatechange", () => mark(`ice ${this.iceConnectionState}`));
       this.addEventListener("connectionstatechange", () => mark(`connection ${this.connectionState}`));
@@ -58,6 +60,27 @@
     await wait(8000);
     const s = await stats();
     await log("CALL", { name, ...s, way: s.remote === s.tunnel ? "chat connection" : "direct" });
+  }
+  /** Not in front, the app rings in its popup and not in this page, so this does what the popup's button does. */
+  const answer = () => until("the call to ring", () => {
+    const b = button("Answer"), rings = [...document.querySelectorAll("button")].some((x) => x.textContent.trim() === "Voice" && x.disabled);
+    if (b) b.click(); else if (rings && !document.hasFocus()) return invoke("popup_choice", { answer: true }).then(() => true);
+    return !!b;
+  }, 60);
+  /** Minimizes the app in a call, and looks if the popup gets a moving picture. The workflow takes a screenshot of it. */
+  async function away() {
+    const from = copies.length;
+    const sent = async () => [...(await copies.at(-1).getStats()).values()].find((s) => s.type === "outbound-rtp")?.framesSent ?? 0;
+    const before = (await stats()).audio;
+    await invoke("plugin:window|minimize", { label: "main" });
+    try {
+      const frames = await until("the popup to get a picture", async () => copies.length > from && (await sent()) > 60 && sent(), 30);
+      await log("AWAY", { frames, sound: (await stats()).audio - before });
+    } catch (e) { await log("AWAY", { why: String(e.message).slice(0, 80), copies: copies.length - from, state: copies.at(-1)?.connectionState, sound: (await stats()).audio - before }); }
+    await wait(6000);
+    await invoke("popup_open_app");
+    await wait(2000);
+    await log("BACK", { copy: copies.at(-1)?.connectionState });
   }
   const over = () => until("the call to close", () => !document.querySelector(".call"), 30);
 
@@ -120,8 +143,9 @@
       }
     }
     async function conversation(name, kind, caller) {
-      if (caller) await press(kind); else await press("Answer", 60);
+      if (caller) await press(kind); else await answer();
       await inCall(name, kind === "Video");
+      if (name === "video call") await away();
       await meet(`${name} heard`);
       if (caller) await press("End");
       await over();

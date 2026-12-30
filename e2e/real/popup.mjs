@@ -17,7 +17,8 @@ const maya = await host(4821);
 await maya.api("setup", { name: "Maya", email: "maya@example.com", avatar: "" });
 const { link } = await maya.api("invite");
 const heard = [];
-const events = await fetch(`${maya.url}/events`);
+const stop = new AbortController();
+const events = await fetch(`${maya.url}/events`, { signal: stop.signal });
 void (async () => { try { for await (const b of events.body.pipeThrough(new TextDecoderStream())) for (const l of b.split("\n")) if (l.startsWith("data:")) heard.push(JSON.parse(l.slice(5))); } catch { /* Closed at the end. */ } })();
 
 const log = join(mkdtempSync(join(tmpdir(), "popup-")), "selftest.log");
@@ -68,7 +69,9 @@ try {
   const yes = await until(() => seen("three", "end"), 30);
   check("Answer takes the call", yes?.data?.reason === "failed", JSON.stringify(yes?.data));
 } catch (e) { check("the test ran", false, e.message); }
+stop.abort();
 child.kill();
 maya.remove();
 if (existsSync(log)) console.log(readFileSync(log, "utf8"));
-process.exit(failed ? 1 : 0);
+// Not process.exit, which can cut off what is still being printed.
+process.exitCode = failed ? 1 : 0;

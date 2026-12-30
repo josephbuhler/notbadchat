@@ -50,8 +50,26 @@ export const tellCall = (state: "in" | "out" | "on" | "off", { id, peer, video }
   if (isTauri()) void invoke("call_state", { state, id, peer, video }).catch(() => {});
 };
 export const setAppSounds = (on: boolean) => { if (isTauri()) void invoke("set_sounds", { on }).catch(() => {}); };
-export const popupReady = () => { if (isTauri()) void invoke("popup_ready"); };
+
+/** The small window in the corner of the screen. Its page and the app's page tell each other these. */
+export interface Glance { peer: string; since: number; phase: string; muted: boolean; seen: boolean }
+export type ToPopup = { type: "view"; view: Glance } | { type: "offer"; sdp: string };
+export type FromPopup = { type: "hello" | "mute" | "end" | "gone" } | { type: "answer"; sdp: string };
+// A test browser has no app to carry them, so its tabs talk directly.
+const tab = (name: string) => new BroadcastChannel(name);
+const say = (name: string) => (message: object) => { if (isTauri()) void invoke("popup_say", { message }).catch(() => {}); else { const t = tab(name); t.postMessage(message); t.close(); } };
+const hear = <T,>(name: string) => (f: (m: T) => void): (() => void) => {
+  if (!isTauri()) { const t = tab(name); t.onmessage = (e) => f(e.data); return () => t.close(); }
+  const un = listen<T>(name, (e) => f(e.payload));
+  return () => void un.then((u) => u());
+};
+export const tellPopup: (m: ToPopup) => void = say("to-popup");
+export const tellApp: (m: FromPopup) => void = say("from-popup");
+export const onApp = hear<ToPopup>("to-popup");
+export const onPopup = hear<FromPopup>("from-popup");
+export const popupReady = (height: number) => { if (isTauri()) void invoke("popup_ready", { height }); };
 export const popupChoice = (answer: boolean) => { if (isTauri()) void invoke("popup_choice", { answer }); };
+export const popupOpenApp = () => { if (isTauri()) void invoke("popup_open_app"); };
 export function onCallChoice(f: (answer: boolean) => void): () => void {
   if (!isTauri()) return () => {};
   const un = listen<boolean>("call-choice", (e) => f(e.payload));

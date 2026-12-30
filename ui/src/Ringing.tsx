@@ -1,13 +1,14 @@
 import { Phone, PhoneOff, Video } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
-import { useEffect, useState, useSyncExternalStore } from "react";
-import { call, popupChoice, popupReady, type Friend } from "./api";
-import { acceptCall, endCall, useCall } from "./call";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { call, onApp, popupChoice, popupOpenApp, popupReady, tellApp, type Friend, type Glance } from "./api";
+import { acceptCall, endCall, gathered, useCall } from "./call";
+import { SmallCall, Stream } from "./CallScreen";
 import { colorOf } from "./color";
 import { Avatar } from "./parts";
 
 /** A call that rings: who it is, and the two answers. */
-function Card({ f, video, onAnswer }: { f: Pick<Friend, "id" | "name" | "avatar">; video: boolean; onAnswer: (yes: boolean) => void }) {
+function Card({ f, video, onAnswer }: { f: Who; video: boolean; onAnswer: (yes: boolean) => void }) {
   return (
     <div className="ringing" style={colorOf(f.id)} role="alertdialog" aria-label={`${f.name} is calling`}>
       <div className="row"><Avatar who={f} size={56} /><span className="grow"><b>{f.name}</b><small>Incoming {video ? "video" : "voice"} call</small></span></div>
@@ -19,6 +20,7 @@ function Card({ f, video, onAnswer }: { f: Pick<Friend, "id" | "name" | "avatar"
   );
 }
 
+type Who = Pick<Friend, "id" | "name" | "avatar">;
 const unknown = (id: string) => ({ id, name: "Friend", avatar: "" });
 
 const front = (f: () => void) => { for (const e of ["focus", "blur"]) addEventListener(e, f); return () => { for (const e of ["focus", "blur"]) removeEventListener(e, f); }; };
@@ -33,9 +35,45 @@ export function Ringing({ friends }: { friends: Friend[] }) {
 }
 
 /** The whole page of the small window that src-tauri/src/ring.rs opens in the corner of the screen. */
-export function Popup({ peer, video }: { peer: string; video: boolean }) {
-  const [f, setF] = useState<Pick<Friend, "id" | "name" | "avatar"> | null>(null);
+export function Popup({ kind, peer, video }: { kind: string; peer: string; video: boolean }) {
+  const [f, setF] = useState<Who | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
   useEffect(() => void call<Friend[]>("friends").then((all) => setF(all.find((x) => x.id === peer) ?? unknown(peer)), () => setF(unknown(peer))), [peer]);
-  useEffect(() => { if (f) popupReady(); }, [f]);
-  return f && <Card f={f} video={video} onAnswer={popupChoice} />;
+  useEffect(() => {
+    if (!f) return;
+    // The window fits itself around what is shown. A hidden window never draws, so this can't wait for a ResizeObserver.
+    let was = 0;
+    const fit = () => { const h = ref.current!.offsetHeight; if (h && h !== was) popupReady((was = h)); };
+    const o = new MutationObserver(fit);
+    o.observe(ref.current!, { childList: true, subtree: true });
+    fit();
+    return () => o.disconnect();
+  }, [f]);
+  return f && <div ref={ref}>{kind === "ring" ? <Card f={f} video={video} onAnswer={popupChoice} /> : <Away f={f} />}</div>;
+}
+
+/** The call while the app is minimized or closed to the tray. */
+function Away({ f }: { f: Who }) {
+  const [v, setV] = useState<Glance | null>(null);
+  const [s, setS] = useState<MediaStream | null>(null);
+  useEffect(() => {
+    let p: RTCPeerConnection | null = null;
+    const un = onApp(async (m) => {
+      if (m.type === "view") return setV(m.view);
+      p?.close();
+      const now = (p = new RTCPeerConnection());
+      now.ontrack = (e) => setS(new MediaStream([e.track]));
+      try {
+        await now.setRemoteDescription({ type: "offer", sdp: m.sdp });
+        await now.setLocalDescription(await now.createAnswer());
+        tellApp({ type: "answer", sdp: await gathered(now) });
+      } catch { /* Their picture or letter is shown instead. */ }
+    });
+    tellApp({ type: "hello" });
+    // The first hello can be too early for the listeners on either side.
+    const again = setTimeout(() => setV((v) => { if (!v) tellApp({ type: "hello" }); return v; }), 700);
+    return () => { un(); clearTimeout(again); p?.close(); };
+  }, []);
+  if (!v) return null;
+  return <SmallCall f={f} {...v} picture={v.seen && s && <Stream s={s} />} onOpen={popupOpenApp} onMute={() => tellApp({ type: "mute" })} onEnd={() => tellApp({ type: "end" })} />;
 }

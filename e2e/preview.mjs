@@ -178,7 +178,7 @@ try {
   // The small window that opens in the corner of the screen when the app is not in front.
   const pop = await b.context().newPage();
   await pop.setViewportSize({ width: 344, height: 144 });
-  await pop.goto(`${maya.url}/?ringing=${m.theirs}&video=true`);
+  await pop.goto(`${maya.url}/?popup=ring&peer=${m.theirs}&video=true`);
   await pop.locator(".ringing").waitFor();
   await pop.waitForTimeout(600);
   await pop.screenshot({ path: join(out, "call-popup.png"), omitBackground: true });
@@ -187,6 +187,16 @@ try {
   for (const x of [a, b]) await x.waitForFunction(() => { const v = document.querySelector("video.theirs"); return v?.videoWidth > 0 && v.currentTime > 1; });
   await a.waitForTimeout(2500);
   await shot(a, "video-call");
+  await button(a, "Chats").click();
+  await a.waitForTimeout(1200);
+  await shot(a, "call-and-chat");
+  const away = await a.context().newPage();
+  await away.setViewportSize({ width: 344, height: 329 });
+  await away.goto(`${joe.url}/?popup=call&peer=${m.mine}&video=true`);
+  await away.waitForFunction(() => document.querySelector("video.theirs")?.currentTime > 1.5);
+  await away.screenshot({ path: join(out, "call-popup-video.png"), omitBackground: true });
+  await away.close();
+  await button(a, "Open the call").click();
   await button(a, "End").click();
   await b.locator(".call").waitFor({ state: "detached" });
   await button(b, "Voice").click();
@@ -194,6 +204,8 @@ try {
   await a.locator(".caller", { hasText: /\d:\d\d/ }).waitFor();
   await a.waitForTimeout(1200);
   await shot(a, "voice-call");
+  await button(a, "Chats").click();
+  await shot(a, "voice-call-and-chat");
   await button(a, "End").click();
   await a.locator(".call").waitFor({ state: "detached" });
   await button(a, "Settings").click();

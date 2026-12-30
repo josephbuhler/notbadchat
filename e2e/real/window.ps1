@@ -83,7 +83,10 @@ Reset; $a = Rect; Point ($a.L + 300) ($a.T + 20); [W]::mouse_event(8, 0, 0, 0, 0
 Reset; $a = Rect
 foreach ($x in 180..300) { if ($x % 20 -eq 0) { Click ($a.L + $x) ($a.B - 36) } }; Shot 'win-6-settings'
 Click $mx $my; Check 'Maximize works over an open dialog' ([W]::IsZoomed($h)); Click ($w.Right - 69) 20
-Reset; Click ($a.Rt - 115) ($a.T + 20); Check 'Minimize works' ([W]::IsIconic($h))
+Reset; Click ($a.Rt - 115) ($a.T + 20)
+# A slow machine takes a moment to put the window away.
+foreach ($n in 1..20) { if ([W]::IsIconic($h)) { break }; Start-Sleep -Milliseconds 200 }
+Check 'Minimize works' ([W]::IsIconic($h)) "after $n looks"; Shot 'win-7-minimized'
 Reset; Click ($a.Rt - 23) ($a.T + 20); $p.Refresh()
 Check 'Close hides to the tray' (-not [W]::IsWindowVisible($h) -and -not $p.HasExited)
 Stop-Process -Id $p.Id -Force

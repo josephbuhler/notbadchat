@@ -3,8 +3,8 @@ import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { call, errorText, onEvent, onCallChoice, tellCall, type Friend, type Message, type Profile } from "./api";
 import { Bar } from "./Bar";
-import { acceptCall, endCall, onSignal } from "./call";
-import { CallScreen } from "./CallScreen";
+import { acceptCall, endCall, onSignal, watchPopup } from "./call";
+import { CallScreen, CallSound, SideCall } from "./CallScreen";
 import { Chat } from "./Chat";
 import { assignColors, colorOf } from "./color";
 import { AddFriend, FriendInfo, Settings } from "./Dialogs";
@@ -66,12 +66,13 @@ function Main({ me, reload }: { me: Profile; reload: () => void }) {
       t = window.setTimeout(load, 50);
     });
     const choice = onCallChoice((yes) => (yes ? void acceptCall() : endCall()));
+    const popup = watchPopup();
     // From here on this page can answer a call.
     startSounds();
     tellCall("off", { id: "", peer: "", video: false });
     // Direct or relay can change quietly while two people stay connected.
     const slow = setInterval(load, 10_000);
-    return () => { un(); choice(); clearInterval(slow); clearTimeout(t); };
+    return () => { un(); choice(); popup(); clearInterval(slow); clearTimeout(t); };
   }, [load]);
   if (!friends) return null;
   const requests = friends.filter((f) => f.state === "pending_in");
@@ -101,6 +102,7 @@ function Main({ me, reload }: { me: Profile; reload: () => void }) {
           ))}
         </nav>
         <UpdateButton />
+        <SideCall friends={friends} />
         <button className="add" onClick={() => setDialog("add")}><UserPlus />Add a friend</button>
         <div className="you"><Avatar who={me} /><b>{me.name}</b><IconButton icon={Gear} label="Settings" onClick={() => setDialog("settings")} /></div>
       </aside>
@@ -116,6 +118,7 @@ function Main({ me, reload }: { me: Profile; reload: () => void }) {
       {dialog === "settings" && <Settings me={me} friends={friends} onClose={() => setDialog("")} onSaved={reload} />}
       {dialog === "info" && f && <FriendInfo f={f} onClose={() => setDialog("")} onGone={() => setDialog("")} />}
       <CallScreen friends={friends} me={me} />
+      <CallSound />
       <Ringing friends={friends} />
     </main>
   );
@@ -131,6 +134,6 @@ function App() {
   return state.ready && state.me ? <Main me={state.me} reload={load} /> : <Setup onDone={load} />;
 }
 
-const at = new URLSearchParams(location.search), ringing = at.get("ringing");
-if (ringing) document.documentElement.classList.add("popup");
-createRoot(document.getElementById("root")!).render(ringing ? <Popup peer={ringing} video={at.get("video") === "true"} /> : <><Bar /><App /></>);
+const at = new URLSearchParams(location.search), popup = at.get("popup");
+if (popup) document.documentElement.classList.add("popup");
+createRoot(document.getElementById("root")!).render(popup ? <Popup kind={popup} peer={at.get("peer") ?? ""} video={at.get("video") === "true"} /> : <><Bar /><App /></>);

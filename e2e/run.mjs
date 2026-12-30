@@ -153,6 +153,33 @@ try {
   await Promise.all([playing(a), playing(b)]);
   await a.waitForTimeout(1200);
   await a.screenshot({ path: join(shots, "10-call.png") });
+  // The call goes on in the side bar while the chats are in use, and its sound never stops.
+  const heard = (p) => p.evaluate(() => document.querySelector("audio").currentTime);
+  await button(a, "Chats").click();
+  await a.locator(".call").waitFor({ state: "detached" });
+  await playing(a);
+  const sound = await heard(a);
+  await a.getByLabel("Message Maya").fill("Typing while we talk");
+  await a.keyboard.press("Enter");
+  await b.locator(".messages").getByText("Typing while we talk").waitFor({ state: "attached" });
+  await a.waitForTimeout(600);
+  assert.ok((await heard(a)) > sound, "the sound stopped");
+  await a.screenshot({ path: join(shots, "13-call-and-chat.png") });
+  // The popup shows the same call, with a picture that moves, and its buttons work.
+  const maya = (await hosts[0].api("friends"))[0].id;
+  const pop = await a.context().newPage();
+  pop.on("pageerror", (e) => { console.error("popup", e); process.exitCode = 1; });
+  await pop.setViewportSize({ width: 344, height: 340 });
+  await pop.goto(`${hosts[0].url}/?popup=call&peer=${maya}&video=true`);
+  await playing(pop);
+  await pop.screenshot({ path: join(shots, "14-popup.png") });
+  await button(pop, "Mute").click();
+  await button(a, "Unmute").waitFor();
+  await button(pop, "Unmute").click();
+  await button(a, "Mute").waitFor();
+  await pop.close();
+  await button(a, "Open the call").click();
+  await playing(a);
   await button(a, "Mute").click();
   await button(a, "Unmute").waitFor();
   await button(a, "End").click();

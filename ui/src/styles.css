@@ -3,7 +3,7 @@
    2. Filled means online. Hollow means offline. A word always says it too.
    3. A round shape with one square corner is a person or something they said. Theirs is square at the top left, yours at the bottom right, so the two meet corner to corner.
    4. Every button and text box is --h tall with round ends. The main action is solid ink. Red ends or deletes.
-   5. Buttons are an icon and a word. Only Settings, Close, Add an image and the window buttons are an icon alone, with a tooltip.
+   5. Buttons are an icon and a word. Only Settings, Close, Add an image, Open the call and the window buttons are an icon alone, with a tooltip.
    6. Gaps are 8, 16 or 24 px. No shadows, gradients, glows or blur. Names are big.
    7. Things move only when something real changes: a friend comes online, a call connects, someone talks. */
 :root {
@@ -255,7 +255,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.6); }
 .caller h2 { font-size: min(184px, 26vh, calc(118vw / var(--letters))); line-height: 1; letter-spacing: -0.045em; margin-left: -0.05em; padding-bottom: 0.08em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stage { flex: 1; min-height: 0; position: relative; container-type: size; display: grid; place-items: start end; }
 .stage .pair { --size: min(50cqh, 40cqw); }
-.call .theirs { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.stage .theirs { position: absolute; width: 1px; height: 1px; opacity: 0; }
 /* Mirrored, so its square corner is written on the other side. Before the call connects it sits in your bubble. */
 .call .mine { width: var(--size); height: var(--size); object-fit: cover; border-radius: 50% 50% 50% 0; transform: scaleX(-1); background: var(--black); }
 .controls { order: 2; display: flex; gap: 8px; }
@@ -292,8 +292,23 @@ dialog::backdrop { background: rgb(0 0 0 / 0.6); }
 .ringing .danger, .ringing .danger:hover:not(:disabled) { background: var(--red-fill); border-color: var(--red-fill); color: #ffffff; }
 .ringing .danger:hover:not(:disabled) { opacity: 0.85; }
 .ringing :focus-visible { outline-color: var(--black); }
+/* The call kept small. In the popup it fills the window from edge to edge, with the same corners as a ringing call. */
+.small-call { flex: none; background: var(--them); color: var(--black); border-radius: 0 20px 20px 20px; overflow: hidden; margin-bottom: 8px; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+.small-call .theirs { display: block; width: calc(100% + 16px); margin: -8px -8px 0; aspect-ratio: 16 / 9; object-fit: cover; background: var(--black); }
+.small-call .avatar { background: var(--black); color: var(--them); }
+.small-call b { display: block; font-size: 18px; font-weight: 800; font-stretch: 125%; letter-spacing: -0.02em; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.small-call small { color: inherit; font-variant-numeric: tabular-nums; }
+.small-call button { border-color: var(--black); }
+.small-call button:hover:not(:disabled) { background: rgb(0 0 0 / 0.1); }
+.small-call .row + .row button { flex: 1; min-width: 0; padding: 0 8px; }
+.small-call [aria-pressed="true"], .small-call [aria-pressed="true"]:hover:not(:disabled) { background: var(--black); color: #ffffff; }
+.small-call .danger, .small-call .danger:hover:not(:disabled) { background: var(--red-fill); border-color: var(--red-fill); color: #ffffff; }
+.small-call :focus-visible { outline-color: var(--black); }
 .popup, .popup body { background: none; }
-.popup .ringing { top: 0; right: 0; }
+.popup .ringing { position: static; width: auto; }
+.popup .small-call { margin: 0; padding: 16px; gap: 16px; }
+.popup .small-call .theirs { width: calc(100% + 32px); margin: -16px -16px 0; }
+.popup .small-call b { font-size: 22px; }
 
 @media (max-width: 760px) {
   .app { grid-template-columns: 216px minmax(0, 1fr); }

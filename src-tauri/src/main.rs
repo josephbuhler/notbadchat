@@ -122,6 +122,8 @@ fn main() {
             ring::set_sounds,
             ring::popup_ready,
             ring::popup_choice,
+            ring::popup_open_app,
+            ring::popup_say,
             update::update_info,
             update::update_check,
             update::update_install,
@@ -153,7 +155,7 @@ fn main() {
             if w.label() != "main" {
                 return;
             }
-            if matches!(e, WindowEvent::Focused(_)) {
+            if matches!(e, WindowEvent::Focused(_) | WindowEvent::Resized(_)) && ring::wanted(w.app_handle()) {
                 ring::place(w.app_handle());
             }
             #[cfg(windows)]
@@ -166,6 +168,7 @@ fn main() {
             {
                 let _ = w.hide();
                 api.prevent_close();
+                ring::place(w.app_handle());
             }
         })
         .build(tauri::generate_context!())

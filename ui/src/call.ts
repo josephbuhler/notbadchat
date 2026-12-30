@@ -1,10 +1,12 @@
 import { useSyncExternalStore } from "react";
-import { call, errorText, tellCall, type AppEvent } from "./api";
+import { call, errorText, onPopup, tellCall, tellPopup, type AppEvent } from "./api";
 
 type Phase = "calling" | "ringing" | "connecting" | "live" | "ended";
 export interface CallView {
   phase: Phase; peer: string; id: string; video: boolean; notice: string;
   muted: boolean; cameraOff: boolean; hasCamera: boolean; since: number;
+  /** Small, in the side bar, so the chats are in reach. */
+  small: boolean;
   local: MediaStream | null; remote: MediaStream | null;
 }
 
@@ -24,6 +26,7 @@ const subs = new Set<() => void>();
 function set(v: Partial<CallView> | null) {
   view = v === null ? null : { ...view!, ...v };
   subs.forEach((f) => f());
+  if (copyFor && view) look();
 }
 export const useCall = () => useSyncExternalStore((f) => (subs.add(f), () => void subs.delete(f)), () => view);
 
@@ -35,6 +38,7 @@ const note = (v: CallView, text: string) => void call("note", { id: v.peer, text
 const tell = (state: "in" | "out" | "on" | "off") => { if (view) tellCall(state, view); };
 
 function clean() {
+  stopCopy();
   tell("off");
   clearTimeout(timer);
   if (pc) { pc.onconnectionstatechange = null; pc.ontrack = null; pc.close(); pc = null; }
@@ -123,7 +127,7 @@ function connectBy(id: string) {
 }
 
 /** Collects network addresses for a moment so one message carries them all. */
-function gathered(p: RTCPeerConnection) {
+export function gathered(p: RTCPeerConnection) {
   return new Promise<string>((ok) => {
     const done = () => ok(p.localDescription!.sdp);
     if (p.iceGatheringState === "complete") return done();
@@ -135,7 +139,7 @@ function gathered(p: RTCPeerConnection) {
 }
 
 const blank = (peer: string, id: string, video: boolean, phase: Phase): CallView => ({
-  phase, peer, id, video, notice: "", muted: false, cameraOff: false, hasCamera: false, since: 0, local: null, remote: null,
+  phase, peer, id, video, notice: "", muted: false, cameraOff: false, hasCamera: false, since: 0, small: false, local: null, remote: null,
 });
 
 export async function startCall(peer: string, video: boolean) {
@@ -192,6 +196,42 @@ export async function acceptCall() {
     finish(errorText(e), `The ${kindName(view)} could not connect`);
   }
 }
+
+export const setSmall = (small: boolean) => { if (view) set({ small }); };
+/** Whether the friend's picture is there to show. */
+export const isSeen = (v: CallView) => v.video && v.phase === "live" && !!v.remote?.getVideoTracks().length;
+
+/* The popup is another page, and a page can't be given a stream. So it gets a call of its own, inside this computer. */
+let copyFor = "";
+let copy: RTCPeerConnection | null = null;
+function look() {
+  const v = view!, seen = isSeen(v);
+  tellPopup({ type: "view", view: { peer: v.peer, since: v.since, phase: v.phase, muted: v.muted, seen } });
+  if (seen && !copy) void sendCopy(v.remote!);
+}
+async function sendCopy(s: MediaStream) {
+  const p = (copy = new RTCPeerConnection());
+  try {
+    // The popup is small, so a small picture will do.
+    p.addTransceiver(s.getVideoTracks()[0], { direction: "sendonly", sendEncodings: [{ scaleResolutionDownBy: 2, maxFramerate: 24 }] });
+    await p.setLocalDescription(await p.createOffer());
+    const sdp = await gathered(p);
+    if (copy === p) tellPopup({ type: "offer", sdp });
+  } catch { /* The popup shows their picture or letter instead. */ }
+}
+function stopCopy() {
+  copyFor = "";
+  copy?.close();
+  copy = null;
+}
+export const watchPopup = () => onPopup((m) => {
+  if (m.type === "gone") return stopCopy();
+  if (!view || view.phase === "ended") return;
+  if (m.type === "hello") { stopCopy(); copyFor = view.id; look(); }
+  else if (m.type === "mute") toggle("muted");
+  else if (m.type === "end") endCall();
+  else if (m.type === "answer") void copy?.setRemoteDescription({ type: "answer", sdp: m.sdp }).catch(() => {});
+});
 
 export function endCall() {
   if (!view) return;
