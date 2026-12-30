@@ -70,7 +70,7 @@ Click-Button
 Until 'the button opens the app' 20 { Running }
 Until 'the installer closes' 20 { $p.HasExited }
 Check "it ends well ($($p.ExitCode))" ($p.ExitCode -eq 0)
-Start-Sleep 5; Shot 'app'
+Start-Sleep 15; Shot 'app'
 
 Write-Host '--- Again over itself, then close the last page with X'
 $p = Start-Process ./new.exe -PassThru
