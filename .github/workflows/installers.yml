@@ -15,8 +15,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Mac (Apple chip), os: macos-latest, target: aarch64-apple-darwin }
-          - { name: Mac (Intel), os: macos-15-intel, target: x86_64-apple-darwin }
+          # Intel machines build for both. GitHub often has no Apple chip Mac free.
+          - { name: Mac (Apple chip), os: macos-26-intel, target: aarch64-apple-darwin }
+          - { name: Mac (Intel), os: macos-26-intel, target: x86_64-apple-darwin }
           - { name: Windows, os: windows-latest, target: x86_64-pc-windows-msvc }
           - { name: Windows (ARM), os: windows-latest, target: aarch64-pc-windows-msvc }
     steps:
@@ -34,6 +35,8 @@ jobs:
       - if: runner.os == 'macOS'
         run: |
           v=$(node -p 'require("./package.json").version'); a=$(echo ${{ matrix.target }} | cut -d- -f1 | sed s/x86_64/x64/)
+          file target/${{ matrix.target }}/release/bundle/macos/NotBadChat.app/Contents/MacOS/*
+          codesign --verify --deep --strict target/${{ matrix.target }}/release/bundle/macos/NotBadChat.app
           COPYFILE_DISABLE=1 tar -czf "NotBadChat_${v}_$a.app.tar.gz" -C target/${{ matrix.target }}/release/bundle/macos NotBadChat.app
       - uses: actions/upload-artifact@v7
         with:
