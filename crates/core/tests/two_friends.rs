@@ -312,3 +312,52 @@ async fn a_call_can_travel_over_the_chat_connection() {
     ea.send_to(&big, ta).await.unwrap();
     assert!(tokio::time::timeout(Duration::from_millis(500), eb.recv_from(&mut buf)).await.is_err(), "a closed call takes nothing");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn replies_and_reactions_reach_the_friend() {
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (a, b) = (person(da.path(), "Ann").await, person(db.path(), "Bob").await);
+    let (a_id, b_id) = befriend(&a, &b).await;
+    let msgs = |n: &Node, id: &str| {
+        let (n, id) = (n.clone(), id.to_string());
+        async move { call(&n, "messages", json!({"id": id})).await.as_array().unwrap().clone() }
+    };
+    let m = call(&a, "send", json!({"id": b_id, "text": "pizza?"})).await["id"].clone();
+    until("the question", || async { msgs(&b, &a_id).await.first().cloned() }).await;
+
+    call(&b, "send", json!({"id": a_id, "text": "yes", "reply_to": m})).await;
+    let r = until("the reply", || async { msgs(&a, &b_id).await.get(1).cloned() }).await;
+    assert_eq!((r["reply"]["text"].as_str(), r["reply"]["out"].as_bool()), (Some("pizza?"), Some(true)));
+    assert!(b.handle("send", json!({"id": a_id, "text": "x", "reply_to": "nope"})).await.is_err());
+
+    let theirs = |n: usize| {
+        let msgs = &msgs;
+        let (a, b_id) = (&a, &b_id);
+        async move { msgs(a, b_id).await[0]["reactions"]["theirs"].as_array().cloned().filter(|v| v.len() == n) }
+    };
+    assert!(b.handle("react", json!({"id": a_id, "msg": m, "emoji": "lol"})).await.is_err());
+    call(&b, "react", json!({"id": a_id, "msg": m, "emoji": "😂"})).await;
+    call(&b, "react", json!({"id": a_id, "msg": m, "emoji": "🔥"})).await;
+    assert_eq!(until("both", || theirs(2)).await, ["😂", "🔥"]);
+    call(&b, "react", json!({"id": a_id, "msg": m, "emoji": "😂"})).await;
+    assert_eq!(until("one taken off", || theirs(1)).await, ["🔥"]);
+
+    // Offline: Ann reacts to a message Bob does not have yet. Both arrive when he is back, and nothing is lost.
+    b.close().await;
+    until("offline", || async { friend(&a).await.filter(|f| f["online"] == false) }).await;
+    let late = call(&a, "send", json!({"id": b_id, "text": "bring drinks"})).await["id"].clone();
+    call(&a, "react", json!({"id": b_id, "msg": late, "emoji": "🙏"})).await;
+    let b2 = node(db.path()).await;
+    let got = until("the late reaction", || async {
+        msgs(&b2, &a_id).await.into_iter().find(|m| m["id"] == late && m["reactions"]["theirs"][0].is_string())
+    })
+    .await;
+    assert_eq!(got["reactions"]["theirs"], json!(["🙏"]));
+    assert_eq!(msgs(&b2, &a_id).await[0]["reactions"]["mine"], json!(["🔥"]));
+
+    // Reactions are as unreadable on disk as messages.
+    for f in std::fs::read_dir(da.path()).unwrap() {
+        let raw = std::fs::read(f.unwrap().path()).unwrap();
+        assert!(!raw.windows(4).any(|w| w == "🔥".as_bytes() || w == "🙏".as_bytes()));
+    }
+}

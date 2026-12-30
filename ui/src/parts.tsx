@@ -38,7 +38,7 @@ export function Dialog({ title, onClose, head, children }: { title: string; onCl
           <h2>{title}</h2>
           <IconButton icon={X} label="Close" onClick={() => ref.current?.close()} />
         </header>
-        {children}
+        <div className="body">{children}</div>
       </div>
     </dialog>
   );

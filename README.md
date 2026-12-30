@@ -29,6 +29,7 @@ You can also [build it yourself](#build-it).
 - **Voice and video calls** that go straight from one computer to the other when they can.
 - **Your AIs can write to friends**, under their own name, and only to the friends you choose.
 - **Text and images**, with search across all your chats.
+- **Replies and emoji reactions** on any message.
 - **Friends who are offline** get your messages once both apps are open.
 - **No sign-up.** Type a name and an email, send a friend your invite link, and accept their request.
 - **Updates** that arrive by themselves. Press **Restart to update** when it suits you.
