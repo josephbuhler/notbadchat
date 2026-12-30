@@ -30,7 +30,6 @@ Var UiPill
 Var UiPillHover
 Var UiHovering
 Var UiAway   ; how far apart the bubbles are now, 1000 is the start and 0 is touching
-Var UiDone
 
 !macro Px value out
   IntOp ${out} ${value} * $UiScale
@@ -151,6 +150,15 @@ Function UiGlide
   Pop $R0
 FunctionEnd
 
+; Lets the X in the title bar work. NSIS turns it off once files are going in.
+!define UiAllowClose "!insertmacro UiAllowClose"
+!macro UiAllowClose
+  GetDlgItem $0 $HWNDPARENT 2
+  EnableWindow $0 1
+  System::Call 'user32::GetSystemMenu(p $HWNDPARENT, i 0) p .r0'
+  System::Call 'user32::EnableMenuItem(p r0, i 0xF060, i 0)'
+!macroend
+
 ; Loads a pill and writes the words on it.
 !macro UiPaint file words out
   System::Call 'user32::LoadImageW(p 0, w "$PLUGINSDIR\${file}.bmp", i 0, i 0, i 0, i 0x2010) p .s'
@@ -179,6 +187,7 @@ FunctionEnd
   IntOp $R1 $R1 + $R3
   IntOp $R2 $R2 + $R3
   IntOp $R2 $R2 + $R3
+  ShowWindow $UiButton ${SW_HIDE}
   !insertmacro UiPaint "${file}" "${words}" $UiPill
   !insertmacro UiPaint "${file}-hover" "${words}" $UiPillHover
   SendMessage $UiButton ${WM_SETTEXT} 0 "STR:${words}"
@@ -193,6 +202,7 @@ FunctionEnd
   IntOp $R2 $R2 - 5
   System::Call 'gdi32::CreateRectRgn(i 5, i 5, i R1, i R2) p .r0'
   System::Call 'user32::SetWindowRgn(p $UiButton, p r0, i 1)'
+  System::Call 'user32::InvalidateRect(p $HWNDPARENT, p 0, i 1)'
   EnableWindow $UiButton 1
   ShowWindow $UiButton ${SW_SHOW}
   ${NSD_SetFocus} $UiButton
@@ -284,7 +294,7 @@ Function UiInit
     System::Call 'user32::GetWindow(p r0, i 2) p .r0'
   ${Loop}
   GetDlgItem $0 $HWNDPARENT 1018
-  System::Call 'user32::SetWindowPos(p r0, p 0, i 0, i 0, i 1, i 1, i 0x14)'
+  System::Call 'user32::SetWindowPos(p r0, p 0, i -9, i -9, i 1, i 1, i 0x14)'
 
   ; Window size and place: the middle of the screen.
   System::Call 'user32::SetDialogDpiChangeBehavior(p $HWNDPARENT, i 1, i 1)'
@@ -331,7 +341,8 @@ Function UiInit
 
   GetDlgItem $UiButton $HWNDPARENT 1
   System::Call 'uxtheme::SetWindowTheme(p $UiButton, w "", w "")'
-  ${NSD_AddStyle} $UiButton 0x8080 ; BS_BITMAP and BS_FLAT
+  ${NSD_AddStyle} $UiButton 0x04008080 ; BS_BITMAP, BS_FLAT, and WS_CLIPSIBLINGS, without which it draws past the edge that UiShowButton cuts off
+  ${NSD_AddStyle} $HWNDPARENT ${WS_CLIPCHILDREN}
 
   StrCpy $UiAway 1000
   Call UiPlace
@@ -371,7 +382,7 @@ FunctionEnd
 
 Function UiInstalling
   FindWindow $0 "#32770" "" $HWNDPARENT
-  System::Call 'user32::SetWindowPos(p r0, p 0, i 0, i 0, i 1, i 1, i 0x14)'
+  System::Call 'user32::SetWindowPos(p r0, p 0, i -9, i -9, i 1, i 1, i 0x14)'
   ShowWindow $UiButton ${SW_HIDE}
   ${If} $PassiveMode = 1
     ${UiSay} "Updating." "${PRODUCTNAME} opens again when it's done."
@@ -396,10 +407,8 @@ Function UiFinished
   ${EndIf}
   nsDialogs::Create 1018
   Pop $0
-  StrCpy $UiDone 1
   ; Closing the window here is fine too: it is installed.
-  GetDlgItem $0 $HWNDPARENT 2
-  EnableWindow $0 1
+  ${UiAllowClose}
   ${UiSay} "Not bad." "${PRODUCTNAME} is ready."
   ${UiShowButton} long 248 "Open ${PRODUCTNAME}"
   nsDialogs::Show
@@ -417,7 +426,6 @@ Function .onInstFailed
     GetDlgItem $0 $0 1006
     System::Call 'user32::GetWindowTextW(p r0, w .r1, i 1024)'
     ${UiSay} "Okay, bad." "$1$\r$\nClose this window, then open the installer again."
-    GetDlgItem $0 $HWNDPARENT 2
-    EnableWindow $0 1
+    ${UiAllowClose}
   ${EndIf}
 FunctionEnd

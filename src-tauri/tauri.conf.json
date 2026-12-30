@@ -36,6 +36,6 @@
         "applicationFolderPosition": { "x": 512, "y": 384 }
       }
     },
-    "windows": { "nsis": { "installMode": "currentUser", "template": "installer/installer.nsi" } }
+    "windows": { "nsis": { "installMode": "currentUser", "installerIcon": "icons/icon.ico", "template": "installer/installer.nsi" } }
   }
 }

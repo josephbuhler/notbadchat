@@ -16,7 +16,7 @@ public static class W {
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, int[] r);
   [DllImport("user32.dll")] static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
   public static string Text(IntPtr h) { var s = new StringBuilder(500); GetWindowTextW(h, s, 500); return s.ToString(); }
-  public static IntPtr Find(string title) { IntPtr r = IntPtr.Zero; EnumWindows((h, l) => { if (IsWindowVisible(h) && Text(h) == title) { r = h; return false; } return true; }, IntPtr.Zero); return r; }
+  public static IntPtr Find(string title) { IntPtr r = IntPtr.Zero; EnumWindows((h, l) => { if (IsWindowVisible(h) && Text(h).StartsWith(title)) { r = h; return false; } return true; }, IntPtr.Zero); return r; }
   public static string All(IntPtr p) { var s = new StringBuilder(); EnumChildWindows(p, (h, l) => { if (IsWindowVisible(h) && Text(h) != "") s.Append(Text(h).Replace("\r\n", " ")).Append(" | "); return true; }, IntPtr.Zero); return s.ToString(); }
   public static void Point(IntPtr h) { var r = new int[4]; GetWindowRect(h, r); SetCursorPos((r[0] + r[2]) / 2, (r[1] + r[3]) / 2); }
   public static void Press() { mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
