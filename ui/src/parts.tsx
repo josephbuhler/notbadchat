@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { Bot, Hand, Power, Send, X, type LucideIcon } from "lucide-react";
 import type { Ai, AiSend, Friend } from "./api";
 import { call } from "./api";
+import { Bar } from "./Bar";
 import { aiColor, colorOf } from "./color";
 
 /** Friends are in their color, and hollow while offline. Someone with no id is you, in ink. */
@@ -30,6 +31,7 @@ export function Dialog({ title, onClose, head, children }: { title: string; onCl
   useEffect(() => { ref.current?.showModal(); }, []);
   return (
     <dialog ref={ref} onClose={onClose} onMouseDown={(e) => e.target === ref.current && ref.current?.close()} aria-label={title}>
+      <Bar />
       <div className="dialog">
         <header className={head?.online ? "them" : ""} style={head && colorOf(head.id)}>
           {head && <Avatar who={head} size={56} online={head.online} />}

@@ -2,6 +2,8 @@
 //! The window around the core: commands, notifications, tray, and camera permission.
 #[cfg(feature = "selftest")]
 mod selftest;
+#[cfg(windows)]
+mod snap;
 
 use notbadchat_core::{Node, Options, default_dir};
 use serde_json::Value;
@@ -130,9 +132,15 @@ fn main() {
             app.manage(Core(core.map_err(|e| e.to_string())));
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             tray(app)?;
+            #[cfg(windows)]
+            snap::install(app.handle());
             Ok(())
         })
         .on_window_event(|w, e| {
+            #[cfg(windows)]
+            if matches!(e, WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }) {
+                snap::place();
+            }
             // Closing hides the window, so messages and calls still arrive. Quit is in the tray.
             if let WindowEvent::CloseRequested { api, .. } = e
                 && cfg!(any(target_os = "macos", target_os = "windows"))

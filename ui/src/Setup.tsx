@@ -1,6 +1,7 @@
 import { ArrowLeft, Camera, Check, FileUp, History, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { call, errorText, prepareAvatar, toBase64, type Profile } from "./api";
+import { anyColor } from "./color";
 import { Avatar, Brand, Fail } from "./parts";
 
 export function ProfileForm({ start, button, onSave, onEdit }: { onEdit?: (p: Profile) => void; start: Profile; button: string; onSave: (p: Profile) => Promise<unknown> }) {
@@ -37,6 +38,7 @@ export function ProfileForm({ start, button, onSave, onEdit }: { onEdit?: (p: Pr
 
 export function Setup({ onDone }: { onDone: () => void }) {
   const [me, setMe] = useState<Profile>({ name: "", email: "", avatar: "" });
+  const [color] = useState(anyColor);
   const [restoring, setRestoring] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [pass, setPass] = useState("");
@@ -52,7 +54,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
   };
   return (
     <main className="setup">
-      <div className="poster"><div className="pair" aria-hidden><Avatar who={me} size={0} /><i /></div></div>
+      <div className="poster" style={{ background: color }}><div className="pair" aria-hidden><Avatar who={me} size={0} /><i /></div></div>
       <div className="card stack">
         <Brand />
         {restoring ? (

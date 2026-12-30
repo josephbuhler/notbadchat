@@ -239,6 +239,8 @@ export async function onSignal(e: Extract<AppEvent, { type: "signal" }>) {
     clearTimeout(timer);
     view = blank(e.peer, e.call, !!e.data.video, "ringing");
     offer = { sdp: e.data.sdp };
+    // An open dialog would cover the call.
+    document.querySelectorAll<HTMLDialogElement>("dialog[open]").forEach((d) => d.close());
     set({});
     ring();
     timer = window.setTimeout(() => {

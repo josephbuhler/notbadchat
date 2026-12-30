@@ -1,0 +1,7 @@
+{
+  "app": {
+    "windows": [
+      { "title": "NotBadChat", "width": 1040, "height": 720, "minWidth": 640, "minHeight": 480, "dragDropEnabled": false, "decorations": false }
+    ]
+  }
+}

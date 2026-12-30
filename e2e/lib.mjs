@@ -10,6 +10,7 @@ export const button = (p, name) => p.getByRole("button", { name, exact: true });
 
 export function launch(camera) {
   return chromium.launch({
+    ignoreDefaultArgs: ["--hide-scrollbars"],
     executablePath: process.env.CHROME ?? "/usr/bin/google-chrome",
     args: ["--no-sandbox", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--disable-features=WebRtcHideLocalIpsWithMdns",
       ...(camera ? [`--use-file-for-fake-video-capture=${camera}`] : [])],

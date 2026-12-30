@@ -2,12 +2,13 @@ import { Check, Search as SearchIcon, Settings as Gear, UserPlus, X } from "luci
 import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { call, errorText, onEvent, type Friend, type Message, type Profile } from "./api";
+import { Bar } from "./Bar";
 import { onSignal } from "./call";
 import { CallScreen } from "./CallScreen";
 import { Chat } from "./Chat";
 import { assignColors, colorOf } from "./color";
 import { AddFriend, FriendInfo, Settings } from "./Dialogs";
-import { Avatar, Brand, Fail, IconButton } from "./parts";
+import { Avatar, Fail, IconButton } from "./parts";
 import { Setup } from "./Setup";
 import "./theme";
 import "@fontsource-variable/mona-sans/wdth.css";
@@ -72,7 +73,6 @@ function Main({ me, reload }: { me: Profile; reload: () => void }) {
   return (
     <main className="app">
       <aside>
-        <header className="top"><Brand /><IconButton icon={Gear} label="Settings" onClick={() => setDialog("settings")} /></header>
         <Search friends={friends} onOpen={setCurrent} />
         <nav aria-label="Friends">
           {requests.map((r) => (
@@ -94,6 +94,7 @@ function Main({ me, reload }: { me: Profile; reload: () => void }) {
           ))}
         </nav>
         <button className="add" onClick={() => setDialog("add")}><UserPlus />Add a friend</button>
+        <div className="you"><Avatar who={me} /><b>{me.name}</b><IconButton icon={Gear} label="Settings" onClick={() => setDialog("settings")} /></div>
       </aside>
       {f ? <Chat key={f.id} f={f} me={me.name} onInfo={() => setDialog("info")} /> : (
         <section className="chat empty">
@@ -116,9 +117,9 @@ function App() {
   const [error, setError] = useState("");
   const load = useCallback(() => call<{ ready: boolean; me: Profile | null }>("state").then(setState, (e) => setError(errorText(e))), []);
   useEffect(() => void load(), [load]);
-  if (error) return <main className="setup"><div className="card stack"><Brand /><Fail text={error} /></div></main>;
+  if (error) return <main className="setup"><div className="card stack"><Fail text={error} /></div></main>;
   if (!state) return null;
   return state.ready && state.me ? <Main me={state.me} reload={load} /> : <Setup onDone={load} />;
 }
 
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(<><Bar /><App /></>);

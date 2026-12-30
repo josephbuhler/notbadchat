@@ -8,6 +8,7 @@
         "minWidth": 640,
         "minHeight": 480,
         "dragDropEnabled": false,
+        "decorations": false,
         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --use-fake-device-for-media-stream --use-fake-ui-for-media-stream"
       }
     ]

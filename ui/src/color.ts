@@ -1,10 +1,13 @@
 import type { CSSProperties } from "react";
 
-// None of these are orange or earthy, which are AIs, red, which ends or deletes, or the pink of the app icon. Ink reads clearly on every one.
+// None of these are orange or earthy, which are AIs, or red, which ends or deletes. Ink reads clearly on every one.
 const COLORS = ["#bda6ff", "#ffd23f", "#74e0ae", "#8fc7ff", "#cdea55", "#62dbe6"];
 const KEY = "colors";
 let map: Record<string, number> = {};
 try { map = JSON.parse(localStorage.getItem(KEY) ?? "{}"); } catch { /* Colors are picked again. */ }
+
+/** The first screen has no friend yet, so it picks any color, a new one each time the app opens. */
+export const anyColor = () => { const all = ["#ff9ecb", ...COLORS]; return all[Math.floor(Math.random() * all.length)]; };
 
 /** Gives each friend a color of their own and keeps it. Colors repeat only when there are more friends than colors. */
 export function assignColors(ids: string[]) {

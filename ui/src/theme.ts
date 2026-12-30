@@ -13,7 +13,7 @@ function show() {
   document.documentElement.dataset.theme = mode === "system" ? (dark.matches ? "dark" : "light") : mode;
 }
 
-/** The title bar belongs to the computer, so it is told too. */
+/** The window's edge and menus belong to the computer, so it is told too. */
 const titleBar = () => { if (isTauri()) void getCurrentWindow().setTheme(mode === "system" ? null : mode).catch(() => {}); };
 
 export function setMode(m: Mode) {

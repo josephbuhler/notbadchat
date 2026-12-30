@@ -1,6 +1,7 @@
 import { Check, CheckCheck, ChevronUp, Clock, CornerUpLeft, ImagePlus, Phone, SendHorizontal, Trash2, User, Video, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { call, errorText, onEvent, prepareImage, type Draft, type Friend, type ImageInfo, type Message } from "./api";
+import { Bar } from "./Bar";
 import { startCall, useCall } from "./call";
 import { aiColor, colorOf } from "./color";
 import { Avatar, AiIcon, Fail, IconButton } from "./parts";
@@ -229,6 +230,7 @@ export function Chat({ f, me, onInfo }: { f: Friend; me: string; onInfo: () => v
       )}
       {open && (
         <dialog className="lightbox" ref={(d) => { if (d && !d.open) d.showModal(); }} onClose={() => setOpen(null)} onClick={(e) => e.currentTarget.close()} aria-label={open.name}>
+          <Bar />
           <img src={open.url} alt={open.name} />
           <button autoFocus><X />Close</button>
         </dialog>
