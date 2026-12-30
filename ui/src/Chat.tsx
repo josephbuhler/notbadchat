@@ -113,8 +113,8 @@ function Item({ turn, m, f, me, prev, next, found, onOpen, onReply, onJump }: It
           </div>
           {mine.length + theirs.length > 0 && (
             <div className="reactions">
-              {theirs.map((e) => <button key={`t${e}`} className="by-them" title={`${f.name} reacted`} aria-label={`${f.name} reacted ${e}. ${mine.includes(e) ? "Take yours off" : "Add yours"}`} onClick={() => react(e)}>{e}</button>)}
-              {mine.map((e) => <button key={`m${e}`} className="by-me" title="Take it off" aria-label={`You reacted ${e}. Take it off`} onClick={() => react(e)}>{e}</button>)}
+              {theirs.map((e) => <button key={`t${e}`} className="by-them" aria-label={`${f.name} reacted ${e}. ${mine.includes(e) ? "Take yours off" : "Add yours"}`} onClick={() => react(e)}>{e}</button>)}
+              {mine.map((e) => <button key={`m${e}`} className="by-me" aria-label={`You reacted ${e}. Take it off`} onClick={() => react(e)}>{e}</button>)}
             </div>
           )}
           {picking && <EmojiPicker at={picking} chosen={mine} note={f.reacts === false ? `${f.name} will see it after updating NotBadChat.` : undefined} onClose={close} onPick={(e) => { react(e); picking.focus({ preventScroll: true }); close(); }} />}

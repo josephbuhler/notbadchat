@@ -140,6 +140,8 @@ function App() {
 
 // A file or link dropped beside the chat must not open in place of the app.
 for (const e of ["dragover", "drop"]) addEventListener(e, (x) => x.preventDefault());
+// Windows pulls a list sideways with the trackpad even when there is nothing beside it. Only a long text box may move that way.
+addEventListener("wheel", (e) => { if (Math.abs(e.deltaX) > Math.abs(e.deltaY) && !(e.target as Element).closest?.("input")) e.preventDefault(); }, { passive: false });
 
 const at = new URLSearchParams(location.search), popup = at.get("popup");
 if (popup) document.documentElement.classList.add("popup");
