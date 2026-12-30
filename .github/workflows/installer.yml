@@ -42,6 +42,11 @@ jobs:
       - name: Test it
         shell: pwsh
         run: ./e2e/real/installer.ps1
+      # Also in the log, as base64 between two marks, like the "Real machines" workflow does.
+      - if: always()
+        shell: pwsh
+        run: |
+          Get-ChildItem shots/*.jpg | ForEach-Object { "SHOT-BEGIN $($_.BaseName)"; [Convert]::ToBase64String([IO.File]::ReadAllBytes($_)) -split '(.{200})' -ne ''; 'SHOT-END' }
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: "Pictures ${{ matrix.name }}", path: shots }
@@ -74,7 +79,7 @@ jobs:
             test -f /Volumes/NotBadChat/.DS_Store && test -f /Volumes/NotBadChat/.background/dmg.png
             open /Volumes/NotBadChat; sleep 6
             osascript -e 'tell application "Finder" to get bounds of front window' || true
-            screencapture -x shots/mac-$look.png
+            source .github/shot.sh; shot mac-$look; cp /tmp/mac-$look.png shots/
             osascript -e 'tell application "Finder" to close every window' || true
             hdiutil detach /Volumes/NotBadChat -force
           done

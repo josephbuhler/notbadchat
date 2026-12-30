@@ -33,6 +33,7 @@ function Shot($name) {
   [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size)
   $script:n++
   $i.Save("$shots\{0:d2}-$name.png" -f $n)
+  $i.Save("$shots\{0:d2}-$name.jpg" -f $n, [System.Drawing.Imaging.ImageFormat]::Jpeg)
 }
 function Check($what, $ok) { if (-not $ok) { Shot 'failed'; throw "FAILED: $what" }; Write-Host "ok  $what" }
 function Until($what, $seconds, $test) {
