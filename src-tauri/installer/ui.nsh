@@ -331,7 +331,7 @@ Function UiInit
   !insertmacro UiPicture $UiMe me
   !insertmacro UiPicture $UiFriend ring
   !insertmacro UiStatic ${SS_NOPREFIX} 36 256 586 106 $UiHeadline
-  !insertmacro UiStatic ${SS_NOPREFIX} 40 364 520 56 $UiBody
+  !insertmacro UiStatic ${SS_NOPREFIX} 40 364 580 56 $UiBody
   SetCtlColors $UiHeadline ${UI_INK} ${UI_BG}
   SetCtlColors $UiBody ${UI_QUIET} ${UI_BG}
   !insertmacro UiFont "NotBadChat Display" 80 4 $1
@@ -409,6 +409,7 @@ Function UiFinished
   Pop $0
   ; Closing the window here is fine too: it is installed.
   ${UiAllowClose}
+  SetErrorLevel 0
   ${UiSay} "Not bad." "${PRODUCTNAME} is ready."
   ${UiShowButton} long 248 "Open ${PRODUCTNAME}"
   nsDialogs::Show
@@ -419,13 +420,60 @@ Function UiOpen
   Call RunMainBinary
 FunctionEnd
 
-; The install stopped. The reason is what the standard page would have shown.
-Function .onInstFailed
-  ${IfNot} ${Silent}
-    FindWindow $0 "#32770" "" $HWNDPARENT
-    GetDlgItem $0 $0 1006
-    System::Call 'user32::GetWindowTextW(p r0, w .r1, i 1024)'
-    ${UiSay} "Okay, bad." "$1$\r$\nClose this window, then open the installer again."
+; Stops the install and says why. NSIS has no page or callback for that, so nothing here may use Abort by itself.
+!define UiFail "!insertmacro UiFail"
+!macro UiFail reason
+  Push "${reason}"
+  Call UiFailed
+  Abort "${reason}"
+!macroend
+Function UiFailed
+  Exch $1
+  ${If} ${Silent}
+    !insertmacro WriteErrorToConsole "$1$\n"
+  ${Else}
+    ${UiSay} "Okay, bad." "$1$\r$\nThen open this installer again."
     ${UiAllowClose}
   ${EndIf}
+  Pop $1
+FunctionEnd
+
+; Unpacks one file. Something can hold the old one for a moment, so it tries for 10 seconds.
+!macro UiFile name instruction
+  !define UiFileId ${__LINE__}
+  SetOverwrite try
+  StrCpy $R8 0
+  again_${UiFileId}:
+    ClearErrors
+    ${instruction}
+    IfErrors 0 done_${UiFileId}
+    IntOp $R8 $R8 + 1
+    IntCmp $R8 20 0 wait_${UiFileId}
+    ${UiFail} "Another program is using ${name}. Restart your computer."
+  wait_${UiFileId}:
+    Sleep 500
+    Goto again_${UiFileId}
+  done_${UiFileId}:
+  SetOverwrite on
+  !undef UiFileId
+!macroend
+
+; Closes NotBadChat if it is open. The same as Tauri's CheckIfAppIsRunning, without its question: the first page said so.
+Function UiCloseApp
+  !insertmacro RestartManager_StartSession $R7
+  ${If} $R7 == ""
+    Return
+  ${EndIf}
+  !insertmacro RestartManager_RegisterFile $R7 "$INSTDIR\${MAINBINARYNAME}.exe"
+  ${If} $0 = 0
+    System::Call 'RSTRTMGR::RmGetList(p R7, *i .r1, *i .r2, p 0, *i .r3) i .r0'
+    ${If} $0 = 234 ; something has it open
+      System::Call 'RSTRTMGR::RmShutdown(p R7, i ${RmForceShutdown}, p 0) i .r0'
+      ${If} $0 <> 0
+        !insertmacro RestartManager_EndSession $R7
+        ${UiFail} "${PRODUCTNAME} didn't close. Quit it from its icon near the clock."
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  !insertmacro RestartManager_EndSession $R7
 FunctionEnd

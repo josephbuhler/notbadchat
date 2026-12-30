@@ -84,7 +84,7 @@ Check 'the open app was closed' (-not (Running))
 [W]::PostMessageW((Window), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
 Until 'X closes it' 10 { $p.HasExited }
 Start-Sleep 2; Check 'X does not open the app' (-not (Running))
-Write-Host "exit code after X: $($p.ExitCode)"
+Check "it ends well ($($p.ExitCode))" ($p.ExitCode -eq 0)
 
 Write-Host '--- Uninstall, silently'
 Start-Process "$app\uninstall.exe" -ArgumentList '/S' -Wait; Start-Sleep 4
@@ -135,13 +135,23 @@ $lock = [IO.File]::Open("$app\notbadchat.exe", 'Open', 'Read', 'None')
 $p = Start-Process ./new.exe -PassThru
 Until 'the window opens' 30 { Says 'Reinstall' }
 Click-Button
-Start-Sleep 5; Shot 'locked'
-[System.Windows.Forms.SendKeys]::SendWait('%a')
-Until 'it says that it failed' 10 { Says 'Okay, bad.' }
+Until 'it says that it failed' 20 { Says 'Okay, bad.' }
 Write-Host ([W]::All((Window))); Shot 'failed-page'
 $lock.Close()
 [W]::PostMessageW((Window), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
 Until 'X closes it' 10 { $p.HasExited }
+
+Write-Host '--- A file that is held for a moment only, during an update'
+$lock = [IO.File]::Open("$app\notbadchat.exe", 'Open', 'Read', 'None')
+$p = Start-Process ./new.exe -ArgumentList '/P', '/R', '/UPDATE' -PassThru
+Start-Sleep 5; Check 'it waits' (-not $p.HasExited); $lock.Close()
+Until 'then it finishes' 15 { $p.HasExited }
+Until 'the app is open again' 20 { Running }; Stop-App
+
+Write-Host '--- Silent, and it cannot replace a file'
+$lock = [IO.File]::Open("$app\notbadchat.exe", 'Open', 'Read', 'None')
+$p = Start-Process ./new.exe -ArgumentList '/S' -PassThru -Wait; $lock.Close()
+Check "it ends with an error ($($p.ExitCode))" ($p.ExitCode -ne 0)
 
 Write-Host '--- Windows Defender'
 $scan = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"

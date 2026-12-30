@@ -384,7 +384,7 @@ SectionEnd
 
 ; Sections run in the order they are declared,
 ; so this has to stay above `Section Install`
-!include "webview2.nsh"
+!include "${TAURIDIR}\installer\webview2.nsh" ; NotBadChat: our copy
 
 ; Size of the installation in KB and the amount of files and directories
 ; it contains, only the size is used but `${GetSize}` needs all three
@@ -400,14 +400,11 @@ Section Install
   !endif
 
   ; NotBadChat: no question if it is open. The first page said that it closes.
-  StrCpy $R9 $PassiveMode
-  StrCpy $PassiveMode 1
-  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
-  StrCpy $PassiveMode $R9
+  Call UiCloseApp
   ${UiCloser} 550
 
   ; Copy main executable
-  File "${MAINBINARYSRCPATH}"
+  !insertmacro UiFile "${MAINBINARYNAME}.exe" 'File "${MAINBINARYSRCPATH}"' ; NotBadChat: tries again, then says why
 
   ; Copy resources
   {{#each resources_dirs}}
@@ -419,7 +416,7 @@ Section Install
 
   ; Copy external binaries
   {{#each binaries}}
-    File /a "/oname={{this}}" "{{no-escape @key}}"
+    !insertmacro UiFile "{{this}}" 'File /a "/oname={{this}}" "{{no-escape @key}}"' ; NotBadChat: same
   {{/each}}
 
   ${UiCloser} 250 ; NotBadChat
