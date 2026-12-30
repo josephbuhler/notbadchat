@@ -4,7 +4,7 @@
 //! short stream per image, so a big image never delays a ringing call.
 use crate::{
     node::{Inner, check_ai_name, now},
-    store::{AiLabel, Author, Body, FriendState, ImageInfo, Message, MsgState, Profile},
+    store::{AiLabel, Author, Body, FriendState, ImageInfo, Message, MsgState, Profile, Reaction},
 };
 use anyhow::{Result, bail, ensure};
 use iroh::endpoint::{Connection, RecvStream, SendStream};
@@ -30,6 +30,9 @@ pub struct WireMsg {
     /// The id of the receiver's AI it answers.
     pub to_ai: Option<String>,
     pub image: Option<ImageInfo>,
+    /// The message it replies to. Apps before 0.1.4 leave this out, and ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -43,10 +46,16 @@ pub enum Wire {
         /// Proof that the sender holds the receiver's invite link.
         token: String,
         mute_ai: bool,
+        /// The sender understands `React`. An app that does not would drop the connection over it.
+        #[serde(default)]
+        reacts: bool,
     },
     Msg(WireMsg),
     Ack { id: String },
     Signal { call: String, kind: String, data: Value },
+    /// All of the sender's reactions to one message.
+    React { msg: String, rev: i64, emoji: Vec<String> },
+    ReactAck { msg: String, rev: i64 },
 }
 
 #[derive(Clone)]
@@ -178,6 +187,21 @@ pub fn valid_image(info: &ImageInfo, bytes: &[u8]) -> bool {
     bytes.starts_with(magic) && bytes.len() <= MAX_IMAGE && info.name.len() <= 300
 }
 
+pub const MAX_REACTIONS: usize = 8;
+
+/// A reaction is one emoji and never words.
+pub fn is_emoji(s: &str) -> bool {
+    let keycap = s.ends_with('\u{20e3}');
+    let picture = |c: char| {
+        matches!(c, '\u{a9}' | '\u{ae}' | '\u{203c}' | '\u{2049}' | '\u{2122}' | '\u{2139}' | '\u{2190}'..='\u{2bff}'
+            | '\u{3030}' | '\u{303d}' | '\u{3297}' | '\u{3299}' | '\u{1f000}'..='\u{1faff}')
+            || (keycap && matches!(c, '0'..='9' | '#' | '*'))
+    };
+    // Joiners, skin and style marks, and the letters inside some flags.
+    let glue = |c: char| matches!(c, '\u{200d}' | '\u{fe0f}' | '\u{20e3}' | '\u{e0020}'..='\u{e007f}');
+    s.chars().count() <= 12 && s.chars().next().is_some_and(picture) && s.chars().all(|c| picture(c) || glue(c))
+}
+
 /// A friend's app chose this label, so it gets the same limits as ours.
 fn checked_label(a: AiLabel) -> Result<AiLabel> {
     ensure!(a.id.len() <= 64, "that AI's id is too long");
@@ -187,16 +211,20 @@ fn checked_label(a: AiLabel) -> Result<AiLabel> {
 impl Inner {
     fn on_wire(self: &Arc<Self>, id: &str, peer: &Peer, w: Wire) -> Result<()> {
         match w {
-            Wire::Hello { profile, addr, accepted, token, mute_ai } => {
-                self.on_hello(id, peer, profile, addr, accepted, token, mute_ai)
+            Wire::Hello { profile, addr, accepted, token, mute_ai, reacts } => {
+                self.on_hello(id, peer, profile, addr, accepted, token, mute_ai, reacts)
             }
             Wire::Msg(m) => self.on_message(id, peer, m, None),
             Wire::Ack { id: msg } => {
                 if self.store().advance(id, &msg, MsgState::Waiting, MsgState::Delivered)? {
                     self.emit(json!({"type": "messages", "peer": id}));
+                    // A reaction to it may have been waiting for this.
+                    self.flush(id);
                 }
                 Ok(())
             }
+            Wire::React { msg, rev, emoji } => self.on_react(id, peer, Reaction { msg, rev, emoji }),
+            Wire::ReactAck { msg, rev } => self.store().reaction_sent(id, &msg, rev),
             Wire::Signal { call, kind, data } => {
                 if self.is_friend(id) {
                     self.emit(json!({"type": "signal", "peer": id, "call": call, "kind": kind, "data": data}));
@@ -206,10 +234,29 @@ impl Inner {
         }
     }
 
+    fn on_react(&self, id: &str, peer: &Peer, r: Reaction) -> Result<()> {
+        if !self.is_friend(id) {
+            return Ok(());
+        }
+        ensure!(r.emoji.len() <= MAX_REACTIONS && r.emoji.iter().all(|e| is_emoji(e)), "not a reaction");
+        let ack = Wire::ReactAck { msg: r.msg.clone(), rev: r.rev };
+        let changed = {
+            let s = self.store();
+            // We may not have the message, such as one from an AI we muted. Then there is nothing to show.
+            let known = s.message(id, &r.msg)?.is_some_and(|m| m.body.author != Author::Note && m.state != MsgState::Approval);
+            known && s.set_reaction(id, false, &r)?
+        };
+        let _ = peer.tx.send(ack);
+        if changed {
+            self.emit(json!({"type": "messages", "peer": id}));
+        }
+        Ok(())
+    }
+
     pub fn on_message(self: &Arc<Self>, id: &str, peer: &Peer, m: WireMsg, image: Option<Vec<u8>>) -> Result<()> {
         // A pending request does not open the door to messages.
         let Some(f) = self.friend(id)?.filter(|f| f.state == FriendState::Friend) else { return Ok(()) };
-        ensure!(m.id.len() <= 64 && m.text.chars().count() <= MAX_TEXT, "message is too large");
+        ensure!(m.id.len() <= 64 && m.reply_to.as_ref().is_none_or(|r| r.len() <= 64) && m.text.chars().count() <= MAX_TEXT, "message is too large");
         if let Some(info) = &m.image {
             ensure!(image.as_deref().is_some_and(|b| valid_image(info, b)), "not a supported image");
         }
@@ -237,6 +284,7 @@ impl Inner {
                 image: m.image,
                 ai,
                 to_ai,
+                reply_to: m.reply_to,
             },
         };
         let new = self.store().add_message(&msg, image.as_deref())?;
@@ -251,6 +299,25 @@ impl Inner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reaction_is_an_emoji_and_never_words() {
+        for e in ["👍", "❤️", "👍🏽", "👩‍💻", "1️⃣", "🏴󠁧󠁢󠁳󠁣󠁴󠁿", "🇫🇷", "✌️"] {
+            assert!(is_emoji(e), "{e}");
+        }
+        for e in ["", "ok", "1", "👍 yes", "\u{200d}", "\u{202e}👍", "<b>", &"👍".repeat(13)] {
+            assert!(!is_emoji(e), "{e}");
+        }
+    }
+
+    #[test]
+    fn apps_before_reactions_still_understand_us() {
+        // What 0.1.3 sends has neither field.
+        let m: WireMsg = serde_json::from_value(json!({"id": "a", "ts": 1, "ai": null, "text": "hi", "to_ai": null, "image": null})).unwrap();
+        assert!(m.reply_to.is_none());
+        let h = json!({"t": "hello", "profile": {}, "addr": null, "accepted": true, "token": "", "mute_ai": false});
+        assert!(matches!(serde_json::from_value(h).unwrap(), Wire::Hello { reacts: false, .. }));
+    }
 
     #[test]
     fn a_friends_ai_label_is_cleaned_and_capped() {

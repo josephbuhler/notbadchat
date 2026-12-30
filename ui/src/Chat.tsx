@@ -1,9 +1,10 @@
-import { Check, CheckCheck, ChevronUp, Clock, CornerUpLeft, ImagePlus, Phone, SendHorizontal, Trash2, User, Video, X } from "lucide-react";
+import { Check, CheckCheck, ChevronUp, Clock, CornerUpLeft, ImagePlus, Phone, Reply, SendHorizontal, SmilePlus, Trash2, User, Video, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { call, errorText, onEvent, prepareImage, type Draft, type Friend, type ImageInfo, type Message } from "./api";
 import { Bar } from "./Bar";
 import { startCall, useCall } from "./call";
 import { aiColor, colorOf } from "./color";
+import { EmojiPicker } from "./Emoji";
 import { Avatar, AiIcon, Fail, IconButton } from "./parts";
 
 const cache = new Map<string, string>();
@@ -49,11 +50,25 @@ const together = (a?: Message, b?: Message) =>
   !!a && !!b && a.author !== "note" && a.author === b.author && a.out === b.out && a.state === b.state && a.ai?.id === b.ai?.id && a.to_ai?.id === b.to_ai?.id
   && b.ts - a.ts < 180_000 && day(a.ts) === day(b.ts);
 
-function Item({ m, f, me, prev, next, onOpen }: { m: Message; f: Friend; me: string; prev?: Message; next?: Message; onOpen: (u: string, n: string) => void }) {
+const writer = (m: Message, f: Friend) => m.ai?.name ?? (m.out ? "You" : f.name);
+const words = (m: Message) => m.text || "Image";
+/** In the color of whoever wrote it. */
+const quoteClass = (m: Message) => `quote ${m.ai ? "by-ai" : m.out ? "by-me" : "by-them"}`;
+const quoteStyle = (m: Message) => (m.ai ? aiColor(m.ai) : undefined);
+
+interface ItemProps {
+  m: Message; f: Friend; me: string; prev?: Message; next?: Message; found: boolean;
+  onOpen: (u: string, n: string) => void; onReply: (m: Message) => void; onJump: (id: string) => void;
+}
+function Item({ m, f, me, prev, next, found, onOpen, onReply, onJump }: ItemProps) {
+  const [picking, setPicking] = useState<HTMLElement | null>(null);
+  const close = useCallback(() => setPicking(null), []);
   const [error, setError] = useState("");
   const first = !together(prev, m), last = !together(m, next);
   const newDay = !prev || day(prev.ts) !== day(m.ts);
   const act = (cmd: string) => call(cmd, { id: m.peer, msg: m.id }).catch((e) => setError(errorText(e)));
+  const react = (emoji: string) => { setError(""); void call("react", { id: m.peer, msg: m.id, emoji }).catch((e) => setError(errorText(e))); };
+  const { mine = [], theirs = [] } = m.reactions ?? {};
   const Mark = m.state === "waiting" ? Clock : CheckCheck;
   const status = m.state === "waiting" ? (f.online ? "Sending" : `Waiting for ${f.name}`) : m.state === "delivered" ? "Delivered" : "";
   return (
@@ -62,13 +77,30 @@ function Item({ m, f, me, prev, next, onOpen }: { m: Message; f: Friend; me: str
       {m.author === "note" ? (
         <div className="day">{m.text} · {time(m.ts)}</div>
       ) : (
-        <div className={`msg ${m.out ? "out" : "in"} by-${m.author} ${first ? "first" : ""} ${last ? "last" : ""}`} style={m.ai ? aiColor(m.ai) : undefined}>
+        <div className={`msg ${m.out ? "out" : "in"} by-${m.author} ${first ? "first" : ""} ${last ? "last" : ""} ${found ? "found" : ""}`} data-id={m.id} style={m.ai ? aiColor(m.ai) : undefined}>
           {first && m.ai && <strong><AiIcon />{m.ai.name} · for {m.out ? me : f.name}</strong>}
-          {first && m.to_ai && <strong><CornerUpLeft />To {m.to_ai.name}</strong>}
+          {first && m.to_ai && !m.reply && <strong><CornerUpLeft />To {m.to_ai.name}</strong>}
+          <div className="line">
           <div className="bubble" style={m.image ? { width: pictureWidth(m.image) } : undefined}>
+            {m.reply && <button className={quoteClass(m.reply)} style={quoteStyle(m.reply)} onClick={() => onJump(m.reply!.id)} aria-label={`Go to the message from ${writer(m.reply, f)}: ${words(m.reply)}`}><b>{writer(m.reply, f)}</b><q>{words(m.reply)}</q></button>}
+            {m.reply_to && !m.reply && <div className="quote gone"><q>That message is not on this computer</q></div>}
             {m.image && <Picture m={m} onOpen={onOpen} />}
             {m.text && <span>{m.text}</span>}
           </div>
+          {m.state !== "approval" && (
+            <div className={picking ? "tools open" : "tools"}>
+              <IconButton icon={SmilePlus} label="React" onClick={(e) => setPicking(picking ? null : e.currentTarget)} />
+              <IconButton icon={Reply} label="Reply" onClick={() => onReply(m)} />
+            </div>
+          )}
+          </div>
+          {mine.length + theirs.length > 0 && (
+            <div className="reactions">
+              {theirs.map((e) => <button key={`t${e}`} className="by-them" title={`${f.name} reacted`} aria-label={`${f.name} reacted ${e}. ${mine.includes(e) ? "Take yours off" : "Add yours"}`} onClick={() => react(e)}>{e}</button>)}
+              {mine.map((e) => <button key={`m${e}`} className="by-me" title="Take it off" aria-label={`You reacted ${e}. Take it off`} onClick={() => react(e)}>{e}</button>)}
+            </div>
+          )}
+          {picking && <EmojiPicker at={picking} chosen={mine} note={f.reacts === false ? `${f.name} will see it after updating NotBadChat.` : undefined} onClose={close} onPick={(e) => { react(e); picking.focus({ preventScroll: true }); close(); }} />}
           {m.state === "approval" ? (
             <div className="row">
               <button className="main" onClick={() => void act("approve")}><Check />Send it</button>
@@ -84,7 +116,7 @@ function Item({ m, f, me, prev, next, onOpen }: { m: Message; f: Friend; me: str
   );
 }
 
-function Composer({ f, answer }: { f: Friend; answer?: Message }) {
+function Composer({ f, answer, reply, onReplyDone }: { f: Friend; answer?: Message; reply?: Message; onReplyDone: () => void }) {
   const [text, setText] = useState("");
   const [image, setImage] = useState<Draft | null>(null);
   const [error, setError] = useState("");
@@ -93,7 +125,8 @@ function Composer({ f, answer }: { f: Friend; answer?: Message }) {
   const [drag, setDrag] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
   // The last message came from their AI, so what you type answers it unless you say otherwise.
-  const to = answer && skip !== answer.id ? answer : undefined;
+  const to = !reply && answer && skip !== answer.id ? answer : undefined;
+  useEffect(() => { if (reply) area.current?.focus(); }, [reply]);
 
   const pick = async (file?: File | null) => {
     if (!file) return;
@@ -129,7 +162,8 @@ function Composer({ f, answer }: { f: Friend; answer?: Message }) {
     setError("");
     try {
       const im = image && { name: image.name, mime: image.mime, w: image.w, h: image.h, data: image.data };
-      await call("send", { id: f.id, text: text.trim(), image: im, reply_to: to?.id });
+      await call("send", { id: f.id, text: text.trim(), image: im, reply_to: reply?.id, answer: to?.id });
+      onReplyDone();
       if (image) URL.revokeObjectURL(image.url);
       setText("");
       setImage(null);
@@ -142,6 +176,13 @@ function Composer({ f, answer }: { f: Friend; answer?: Message }) {
     <footer className={drag ? "composer drag" : "composer"}>
       <Fail text={error} />
       {to?.ai && <div className="chip" style={aiColor(to.ai)}><span><AiIcon />Replying to {f.name}'s {to.ai.name}</span><button onClick={() => setSkip(to.id)}><User />Reply to {f.name} instead</button></div>}
+      {reply && (
+        <div className="replying">
+          <div className={quoteClass(reply)} style={quoteStyle(reply)}><b>{reply.out && !reply.ai ? "Replying to yourself" : `Replying to ${writer(reply, f)}`}</b><q>{words(reply)}</q></div>
+          <IconButton icon={X} label="Cancel reply" onClick={() => { onReplyDone(); area.current?.focus(); }} />
+        </div>
+      )}
+      {reply && f.reacts === false && <small>{f.name} gets your message, but needs to update NotBadChat to see what it replies to.</small>}
       {image && (
         <div className="preview">
           <img src={image.url} alt="" />
@@ -154,7 +195,7 @@ function Composer({ f, answer }: { f: Friend; answer?: Message }) {
         <textarea ref={area} rows={1} className="grow" aria-label={`Message ${f.name}`} placeholder={drag ? "Drop the image here" : `Message ${f.name}`} value={text} maxLength={20000} autoFocus
           onChange={(e) => setText(e.target.value)}
           onPaste={(e) => { const file = [...e.clipboardData.files].find((x) => x.type.startsWith("image/")); if (file) { e.preventDefault(); void pick(file); } }}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
+          onKeyDown={(e) => { if (e.key === "Escape" && reply) onReplyDone(); if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
         <button className="main" disabled={busy || (!text.trim() && !image)} onClick={() => void send()}><SendHorizontal />Send</button>
       </div>
     </footer>
@@ -166,6 +207,9 @@ export function Chat({ f, me, onInfo }: { f: Friend; me: string; onInfo: () => v
   const [count, setCount] = useState(60);
   const [open, setOpen] = useState<{ url: string; name: string } | null>(null);
   const [error, setError] = useState("");
+  const [reply, setReply] = useState<Message>();
+  const [found, setFound] = useState("");
+  const goal = useRef("");
   const inCall = useCall();
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -184,9 +228,25 @@ export function Chat({ f, me, onInfo }: { f: Friend; me: string; onInfo: () => v
     window.addEventListener("focus", focus);
     return () => { un(); window.removeEventListener("focus", focus); };
   }, [load]);
+  /** Scrolls to a message and rings it for a moment. An older one is loaded first. */
+  const jump = useCallback((id: string) => {
+    const el = [...(box.current?.children ?? [])].find((x) => (x as HTMLElement).dataset.id === id);
+    goal.current = el ? "" : id;
+    if (!el) return false;
+    stick.current = false;
+    el.scrollIntoView({ block: "center" });
+    setFound(id);
+    return true;
+  }, []);
+  useEffect(() => {
+    if (!found) return;
+    const t = setTimeout(() => setFound(""), 1600);
+    return () => clearTimeout(t);
+  }, [found]);
   useLayoutEffect(() => {
     const b = box.current;
     if (!b) return;
+    if (goal.current) { const id = goal.current; if (jump(id)) return; goal.current = ""; }
     if (oldHeight.current) { b.scrollTop += b.scrollHeight - oldHeight.current; oldHeight.current = 0; }
     else if (stick.current) b.scrollTop = b.scrollHeight;
   }, [list]);
@@ -220,10 +280,10 @@ export function Chat({ f, me, onInfo }: { f: Friend; me: string; onInfo: () => v
           <div className="messages" ref={box} onScroll={(e) => { const b = e.currentTarget; stick.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80; }}>
             {list && list.length >= count && <button className="earlier" onClick={() => { oldHeight.current = box.current!.scrollHeight; setCount(count + 100); }}><ChevronUp />Show earlier messages</button>}
             {list?.length === 0 && <p className="hint big">Say hello to {f.name}.</p>}
-            {list?.map((m, i) => <Item key={m.id} m={m} f={f} me={me} prev={list[i - 1]} next={list[i + 1]} onOpen={(url, name) => setOpen({ url, name })} />)}
+            {list?.map((m, i) => <Item key={m.id} m={m} f={f} me={me} prev={list[i - 1]} next={list[i + 1]} found={found === m.id} onReply={setReply} onJump={(id) => { if (!jump(id)) setCount((n) => Math.max(n, 500)); }} onOpen={(url, name) => setOpen({ url, name })} />)}
             <Fail text={error} />
           </div>
-          <Composer key={f.id} f={f} answer={last && !last.out && last.ai ? last : undefined} />
+          <Composer key={f.id} f={f} answer={last && !last.out && last.ai ? last : undefined} reply={reply} onReplyDone={() => setReply(undefined)} />
         </>
       ) : (
         <p className="hint">{f.state === "blocked" ? `You blocked ${f.name}. Paste their link under Add a friend to undo it.` : `Waiting for ${f.name} to accept. You both need NotBadChat open.`}</p>
