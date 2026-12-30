@@ -4,6 +4,7 @@ import type { Friend, Profile } from "./api";
 import { endCall, isSeen, setSmall, toggle, useCall } from "./call";
 import { colorOf } from "./color";
 import { Avatar, IconButton } from "./parts";
+import { behindCall } from "./theme";
 
 /** Pictures only. CallSound plays the sound, so it goes on whatever is on screen. */
 export function Stream({ s, mine, onRatio }: { s: MediaStream | null; mine?: boolean; onRatio?: (r: number) => void }) {
@@ -92,6 +93,8 @@ function Voice({ s, children }: { s: MediaStream | null; children: React.ReactNo
 export function CallScreen({ friends, me }: { friends: Friend[]; me: Profile }) {
   const c = useCall();
   const [ratio, setRatio] = useState(16 / 9);
+  const color = c && !c.small && c.phase !== "ringing" ? colorOf(c.peer)["--them"] : undefined;
+  useEffect(() => behindCall(color), [color]);
   if (!c || c.small || c.phase === "ringing") return null;
   const f = friends.find((x) => x.id === c.peer) ?? { id: c.peer, name: "Friend", avatar: "" };
   const kind = c.video ? "video" : "voice";

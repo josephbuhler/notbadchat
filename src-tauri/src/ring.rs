@@ -119,8 +119,12 @@ pub async fn set_sounds(app: AppHandle, on: bool) {
 /// The popup has drawn itself this high, so it can be seen without a blank moment. It says so again when that changes.
 #[tauri::command]
 pub async fn popup_ready(window: WebviewWindow, height: f64) {
-    let _ = fit(&window, height);
+    let corner = fit(&window, height).ok().flatten();
     let _ = window.show();
+    // Some systems forget where a hidden window was put.
+    if let Some(at) = corner {
+        let _ = window.set_position(at);
+    }
     #[cfg(feature = "selftest")]
     {
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -238,7 +242,7 @@ fn open(app: &AppHandle, c: &Call, rings: bool, n: u32) -> tauri::Result<Webview
 }
 
 /// Sets the height. The first time, it also puts the popup in the corner. Later it stays where it was dragged.
-fn fit(w: &WebviewWindow, height: f64) -> tauri::Result<()> {
+fn fit(w: &WebviewWindow, height: f64) -> tauri::Result<Option<PhysicalPosition<i32>>> {
     let (height, was) = (height.clamp(100.0, 600.0), w.inner_size()?);
     let k = w.scale_factor()?;
     w.set_size(LogicalSize::new(WIDTH, height))?;
@@ -256,9 +260,11 @@ fn fit(w: &WebviewWindow, height: f64) -> tauri::Result<()> {
         } else {
             area.position.y + area.size.height as i32 - ((height + GAP) * k) as i32
         };
-        w.set_position(PhysicalPosition::new(x, y))?;
+        let at = PhysicalPosition::new(x, y);
+        w.set_position(at)?;
+        return Ok(Some(at));
     }
-    Ok(())
+    Ok(None)
 }
 
 /// A click on the popup makes a Mac put NotBadChat in front. After Decline, the app you were in comes back.

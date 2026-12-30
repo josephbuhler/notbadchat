@@ -25,7 +25,7 @@ async fn main() -> Result<()> {
         println!("{url}");
         return Ok(std::future::pending().await);
     }
-    let node = Node::open(Options { dir: a[2].clone().into(), local_only: true, network: Some(with_relay) }).await?;
+    let node = Node::open(Options { dir: a[2].clone().into(), local_only: std::env::var_os("NOTBADCHAT_ONLINE").is_none(), network: Some(with_relay) }).await?;
     let app = Router::new()
         .route("/api", post(api))
         .route("/events", get(events))

@@ -3,7 +3,7 @@
    2. Filled means online. Hollow means offline. A word always says it too.
    3. A round shape with one square corner is a person or something they said. Theirs is square at the top left, yours at the bottom right, so the two meet corner to corner.
    4. Every button and text box is --h tall with round ends. The main action is solid ink. Red ends or deletes.
-   5. Buttons are an icon and a word. Only Settings, Close, Add an image, React, Reply, Open the call and the window buttons are an icon alone, with a tooltip.
+   5. Buttons are an icon and a word. Only Settings, Close, Add an image, React, Reply, Open the call and the window buttons are an icon alone, with a tooltip. Those have no border, and a background only under the mouse.
    6. Gaps are 8, 16 or 24 px. No shadows, gradients, glows or blur. Names are big.
    7. Things move only when something real changes: a friend comes online, a call connects, someone talks. */
 :root {
@@ -55,8 +55,13 @@ button.main:hover:not(:disabled) { opacity: 0.85; }
 button.danger { color: var(--red); border-color: var(--red); }
 svg.lucide { width: 18px; height: 18px; stroke-width: 2.25; flex: none; }
 small svg.lucide, .msg strong svg.lucide { width: 14px; height: 14px; }
-.icon { width: var(--h); padding: 0; flex: none; }
+/* Never a border, whatever the buttons around it have. */
+.icon { width: var(--h); padding: 0; flex: none; border-color: transparent !important; }
 .icon svg.lucide { width: 20px; height: 20px; }
+/* At an edge, the icon itself lines up with what is above and below it. */
+.you > .icon:last-child, .dialog > header > .icon:last-child, .preview > .icon:last-child, .replying > .icon:last-child { margin-right: -10px; }
+.small-call .icon { margin-right: -2px; }
+.composer .icon:first-child { margin-left: -10px; }
 h3, .msg strong, .stamp, .chip span { display: flex; align-items: center; gap: 6px; }
 .stamp { gap: 4px; }
 input:not([type="checkbox"]), textarea { width: 100%; min-width: 0; background: var(--bg); }
@@ -171,7 +176,8 @@ aside .update { margin-bottom: 8px; }
 .name { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .checked { display: flex; flex: none; }
 .checked svg.lucide { width: 22px; height: 22px; }
-.status { display: flex; align-items: center; gap: 6px; }
+.status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status .dot { display: inline-block; margin-right: 6px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; border: 2px solid currentColor; flex: none; }
 .dot.on { background: currentColor; }
 
@@ -196,7 +202,7 @@ aside .update { margin-bottom: 8px; }
 .tools { position: absolute; top: 0; left: 100%; padding: 4px; display: flex; opacity: 0; }
 .out .tools { left: auto; right: 100%; flex-direction: row-reverse; }
 .msg:hover .tools, .tools:focus-within, .tools.open { opacity: 1; }
-.tools button { --h: 32px; border: 0; color: var(--quiet); }
+.tools button { --h: 32px; color: var(--quiet); }
 .tools button:hover:not(:disabled), .tools.open button:first-child { color: var(--ink); background: var(--fill); }
 .tools svg.lucide { width: 18px; height: 18px; }
 .found .bubble { outline: 2px solid var(--ink); outline-offset: 2px; }
@@ -253,7 +259,6 @@ dialog::backdrop { background: rgb(0 0 0 / 0.6); }
 .dialog > header.them { background: var(--them); color: var(--black); margin-bottom: 16px; }
 .dialog > header.them h2 { color: inherit; }
 .dialog > header.them .avatar { background: var(--black); color: var(--them); box-shadow: none; }
-.dialog > header.them .icon { border-color: var(--black); }
 .dialog > header.them .icon:hover { background: rgb(0 0 0 / 0.1); }
 .dialog h2 { overflow-wrap: anywhere; }
 .dialog small, .email { overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
@@ -346,9 +351,8 @@ dialog::backdrop { background: rgb(0 0 0 / 0.6); }
 .small-call .theirs { display: block; width: calc(100% + 16px); margin: -8px -8px 0; aspect-ratio: 16 / 9; object-fit: cover; background: var(--black); }
 .small-call .avatar { background: var(--black); color: var(--them); }
 .small-call b { display: block; font-size: 18px; font-weight: 800; font-stretch: 125%; letter-spacing: -0.02em; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.small-call small { color: inherit; font-variant-numeric: tabular-nums; }
-.small-call button:not(.icon) { border-color: var(--black); }
-.small-call .icon { border: 0; }
+.small-call small { color: inherit; }
+.small-call button { border-color: var(--black); }
 .small-call button:hover:not(:disabled) { background: rgb(0 0 0 / 0.1); }
 .small-call .row + .row button { flex: 1; min-width: 0; padding: 0 8px; }
 .small-call [aria-pressed="true"], .small-call [aria-pressed="true"]:hover:not(:disabled) { background: var(--black); color: #ffffff; }

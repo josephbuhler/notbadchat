@@ -41,13 +41,20 @@ export function Popup({ kind, peer, video }: { kind: string; peer: string; video
   useEffect(() => void call<Friend[]>("friends").then((all) => setF(all.find((x) => x.id === peer) ?? unknown(peer)), () => setF(unknown(peer))), [peer]);
   useEffect(() => {
     if (!f) return;
-    // The window fits itself around what is shown. A hidden window never draws, so this can't wait for a ResizeObserver.
+    // The window fits itself around what is shown. A hidden window never draws, so a ResizeObserver only helps once it is seen.
     let was = 0;
     const fit = () => { const h = ref.current!.offsetHeight; if (h && h !== was) popupReady((was = h)); };
-    const o = new MutationObserver(fit);
-    o.observe(ref.current!, { childList: true, subtree: true });
-    fit();
-    return () => o.disconnect();
+    const o = new MutationObserver(fit), seen = new ResizeObserver(fit);
+    // Another font would give another height.
+    const fonts = Promise.all(["800 22px", "400 14px", "600 14px"].map((x) => document.fonts.load(`${x} "Mona Sans Variable"`))).catch(() => {});
+    let live = true;
+    void Promise.race([fonts, new Promise((ok) => setTimeout(ok, 400))]).then(() => {
+      if (!live) return;
+      fit();
+      o.observe(ref.current!, { childList: true, subtree: true });
+      seen.observe(ref.current!);
+    });
+    return () => { live = false; o.disconnect(); seen.disconnect(); };
   }, [f]);
   return f && <div ref={ref}>{kind === "ring" ? <Card f={f} video={video} size={56} onAnswer={popupChoice} /> : <Away f={f} />}</div>;
 }
@@ -62,7 +69,10 @@ function Away({ f }: { f: Who }) {
       if (m.type === "view") return setV(m.view);
       p?.close();
       const now = (p = new RTCPeerConnection());
-      now.ontrack = (e) => setS(new MediaStream([e.track]));
+      let track: MediaStreamTrack;
+      now.ontrack = (e) => { track = e.track; };
+      // Until the picture really comes, their own picture or letter is better than a black box.
+      now.onconnectionstatechange = () => { if (p === now) setS(now.connectionState === "connected" ? new MediaStream([track]) : null); };
       try {
         await now.setRemoteDescription({ type: "offer", sdp: m.sdp });
         await now.setLocalDescription(await now.createAnswer());
