@@ -131,6 +131,7 @@ aside { display: flex; flex-direction: column; background: var(--side); padding:
 aside .search { margin: 24px 0 16px; }
 /* The gap on the right is the scrollbar's, so rows stay put when it comes and goes. */
 nav, .hits { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; margin: 0 -16px 8px -8px; display: flex; flex-direction: column; gap: 4px; }
+aside .update { margin-bottom: 8px; }
 .person { height: 56px; border: 0; border-radius: 0 28px 28px 28px; padding: 0 16px 0 8px; justify-content: flex-start; text-align: left; font-weight: 400; flex: none; width: 100%; }
 .person span:not(.avatar) { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .person b { font-size: 15px; line-height: 1.3; }

@@ -117,7 +117,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             api,
             cli_path,
-            update::update_ready,
+            update::update_info,
+            update::update_check,
             update::update_install,
             #[cfg(feature = "selftest")]
             selftest::selftest_log,

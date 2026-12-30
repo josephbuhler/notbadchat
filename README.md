@@ -40,7 +40,7 @@ The people in these pictures are made up.
 
 - **Chat** uses [iroh](https://iroh.computer). It goes direct when it can, and otherwise through a public relay that cannot read it.
 - **Calls** use WebRTC, encrypted from one computer to the other. If there is no direct path, they go over the same connection as chat, so they still get through.
-- **History** is encrypted on disk. The key is in the Mac or Windows keychain.
+- **History** is encrypted on disk. The key is in the Mac or Windows keychain, where other programs running as you could read it.
 
 ## Your AIs
 

@@ -1,7 +1,7 @@
 //! Finds a new version on GitHub, downloads it, and installs it when the person asks. The download
 //! must carry a signature from the project owner's key, or it is thrown away.
 use crate::Core;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{sync::Mutex, time::Duration};
 use tauri::{
     AppHandle, Emitter, Manager,
@@ -55,8 +55,15 @@ pub fn leave(app: &AppHandle) {
 }
 
 #[tauri::command]
-pub fn update_ready(app: AppHandle) -> Option<String> {
-    app.state::<Ready>().version()
+pub fn update_info(app: AppHandle) -> Value {
+    json!({"version": app.package_info().version.to_string(), "ready": app.state::<Ready>().version()})
+}
+
+/// The button in Settings. Says whether a new version is waiting.
+#[tauri::command]
+pub async fn update_check(app: AppHandle) -> Result<bool, String> {
+    look(&app).await.map_err(|_| "NotBadChat could not check for a new version. Check your internet, then try again")?;
+    Ok(app.state::<Ready>().version().is_some())
 }
 
 /// On Windows the installer takes over and opens the new version. On a Mac the app is swapped, then opened again.

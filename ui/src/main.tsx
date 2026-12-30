@@ -1,15 +1,16 @@
-import { Check, RotateCw, Search as SearchIcon, Settings as Gear, UserPlus, X } from "lucide-react";
+import { Check, Search as SearchIcon, Settings as Gear, UserPlus, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { call, errorText, installUpdate, onEvent, updateReady, type Friend, type Message, type Profile } from "./api";
+import { call, errorText, onEvent, type Friend, type Message, type Profile } from "./api";
 import { Bar } from "./Bar";
-import { onSignal, useCall } from "./call";
+import { onSignal } from "./call";
 import { CallScreen } from "./CallScreen";
 import { Chat } from "./Chat";
 import { assignColors, colorOf } from "./color";
 import { AddFriend, FriendInfo, Settings } from "./Dialogs";
 import { Avatar, Fail, IconButton } from "./parts";
 import { Setup } from "./Setup";
+import { UpdateButton } from "./Update";
 import "./theme";
 import "@fontsource-variable/mona-sans/wdth.css";
 import "./styles.css";
@@ -45,26 +46,6 @@ function Search({ friends, onOpen }: { friends: Friend[]; onOpen: (id: string) =
           {!hits.length && <p className="hint">No messages found.</p>}
         </div>
       )}
-    </>
-  );
-}
-
-/** Shows once a new version is downloaded. Never during a call, because updating closes the app. */
-function Update() {
-  const [version, setVersion] = useState<string | null>(null);
-  const [state, setState] = useState<"" | "busy" | { error: string }>("");
-  const inCall = useCall();
-  useEffect(() => {
-    const look = () => void updateReady().then(setVersion, () => {});
-    look();
-    return onEvent((e) => { if (e.type === "update") look(); });
-  }, []);
-  if (!version || inCall) return null;
-  const go = () => { setState("busy"); installUpdate().catch((e) => setState({ error: errorText(e) })); };
-  return (
-    <>
-      {typeof state === "object" && <Fail text={state.error} />}
-      <button className="main update" title={`Version ${version} is ready`} disabled={state === "busy"} onClick={go}><RotateCw />{state === "busy" ? "Updating" : "Restart to update"}</button>
     </>
   );
 }
@@ -113,7 +94,7 @@ function Main({ me, reload }: { me: Profile; reload: () => void }) {
             </button>
           ))}
         </nav>
-        <Update />
+        <UpdateButton />
         <button className="add" onClick={() => setDialog("add")}><UserPlus />Add a friend</button>
         <div className="you"><Avatar who={me} /><b>{me.name}</b><IconButton icon={Gear} label="Settings" onClick={() => setDialog("settings")} /></div>
       </aside>

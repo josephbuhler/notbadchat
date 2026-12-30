@@ -89,19 +89,76 @@ mod keychain {
     fn entry(dir: &Path) -> Result<keyring::Entry> {
         Ok(keyring::Entry::new("NotBadChat", &dir.to_string_lossy())?)
     }
-    pub fn load(dir: &Path) -> Result<Option<Key>> {
+    #[cfg(target_os = "macos")]
+    pub use super::mac::{load, save};
+    #[cfg(target_os = "windows")]
+    pub use {load_own as load, save_own as save};
+
+    pub fn load_own(dir: &Path) -> Result<Option<Key>> {
         match entry(dir)?.get_secret() {
             Ok(v) => Ok(Some(to_key(v)?)),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(e) => Err(anyhow!("NotBadChat could not read its key from the system keychain: {e}")),
         }
     }
-    pub fn save(dir: &Path, key: &Key) -> Result<()> {
+    #[cfg(target_os = "windows")]
+    pub fn save_own(dir: &Path, key: &Key) -> Result<()> {
         entry(dir)?
             .set_secret(key)
             .map_err(|e| anyhow!("NotBadChat could not save its key in the system keychain: {e}"))
     }
 }
+
+/// The Mac keychain ties what an app saves to that exact build, unless the app is signed with a paid Apple
+/// account. Every update would then ask for the Mac's password. Apple's own `security` tool stays the
+/// same across updates, so it holds the key for us.
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::*;
+    use anyhow::{Context, ensure};
+    use base64::{Engine, engine::general_purpose::STANDARD as B64};
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    const TOOL: &str = "/usr/bin/security";
+    const SERVICE: &str = "NotBadChat history key";
+    const NOT_FOUND: i32 = 44;
+
+    fn find(dir: &Path) -> Result<Option<Key>> {
+        let o = Command::new(TOOL).args(["find-generic-password", "-s", SERVICE, "-a"]).arg(dir).arg("-w").output()?;
+        if o.status.code() == Some(NOT_FOUND) {
+            return Ok(None);
+        }
+        ensure!(o.status.success(), "NotBadChat could not read its key from the system keychain: {}", String::from_utf8_lossy(&o.stderr).trim());
+        Ok(Some(to_key(B64.decode(o.stdout.trim_ascii())?)?))
+    }
+
+    pub fn load(dir: &Path) -> Result<Option<Key>> {
+        if let Some(k) = find(dir)? {
+            return Ok(Some(k));
+        }
+        // Up to 0.1.2 the app saved it itself. macOS asks once before this version may read that.
+        let old = keychain::load_own(dir)?;
+        if let Some(k) = &old {
+            save(dir, k)?;
+        }
+        Ok(old)
+    }
+
+    pub fn save(dir: &Path, key: &Key) -> Result<()> {
+        let account = dir.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+        ensure!(!account.contains('\n'), "NotBadChat's folder has a name the keychain cannot hold");
+        // The key goes in through a pipe, because other programs can see a command's arguments.
+        let mut c = Command::new(TOOL).arg("-i").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+        let line = format!("add-generic-password -U -s \"{SERVICE}\" -a \"{account}\" -w {}\n", B64.encode(key));
+        c.stdin.take().context("no way in")?.write_all(line.as_bytes())?;
+        c.wait()?;
+        ensure!(find(dir)?.as_ref() == Some(key), "NotBadChat could not save its key in the system keychain");
+        Ok(())
+    }
+}
+
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod keychain {
     use super::*;
