@@ -9,7 +9,7 @@ import { Chat } from "./Chat";
 import { assignColors, colorOf } from "./color";
 import { AddFriend, FriendInfo } from "./Dialogs";
 import { How } from "./How";
-import { Avatar, Fail, IconButton, IpNote } from "./parts";
+import { Dot, Avatar, Fail, IconButton, IpNote } from "./parts";
 import { Popup, Ringing } from "./Ringing";
 import { Settings } from "./Settings";
 import { Setup } from "./Setup";
@@ -99,7 +99,7 @@ function Main({ me, reload }: { me: Profile; reload: () => void }) {
           {list.map((x) => (
             <button key={x.id} className={x.online ? "person here" : "person"} style={colorOf(x.id)} aria-current={x.id === f?.id} onClick={() => setCurrent(x.id)}>
               <Avatar who={x} online={x.online} />
-              <span><b>{x.name}</b><small>{subtitle(x)}</small></span>
+              <span><b>{x.name}</b><small>{x.state !== "pending_out" && x.state !== "blocked" && <Dot on={x.online} />}{subtitle(x)}</small></span>
               {x.unread > 0 && <em aria-label={`${x.unread} unread`}>{x.unread}</em>}
             </button>
           ))}

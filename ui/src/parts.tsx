@@ -15,6 +15,9 @@ export function Avatar({ who, size = 40, online = true }: { who: { id?: string; 
   );
 }
 
+/** Green while a friend is online, red while offline. A word beside it says the same. */
+export const Dot = ({ on }: { on: boolean }) => <i className={on ? "dot on" : "dot"} aria-hidden />;
+
 /** Two bubbles touching corner to corner, with nothing in between. */
 export const Mark = () => <span className="mark" aria-hidden><i /><i /></span>;
 export const Brand = () => <h1 className="brand"><Mark />NotBadChat</h1>;

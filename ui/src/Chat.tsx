@@ -6,7 +6,7 @@ import { startCall, useCall } from "./call";
 import { aiColor, colorOf } from "./color";
 import { EmojiPicker } from "./Emoji";
 import { NoWay } from "./NoWay";
-import { Avatar, AiIcon, Checked, Fail, IconButton } from "./parts";
+import { Dot, Avatar, AiIcon, Checked, Fail, IconButton } from "./parts";
 
 const cache = new Map<string, string>();
 
@@ -284,7 +284,7 @@ export function Chat({ f, me, onInfo }: { f: Friend; me: string; onInfo: () => v
           <Avatar who={f} size={48} online={f.online} />
           <span>
             <span className="name"><b>{f.name}</b>{f.verified && <Checked f={f} />}</span>
-            <small className="status"><i className={f.online ? "dot on" : "dot"} />{!f.online ? "Offline" : f.state !== "friend" ? "Online" : f.direct ? "Online · direct connection" : f.trouble ? "Online · no direct connection" : "Online · connecting…"}</small>
+            <small className="status"><Dot on={f.online} />{!f.online ? "Offline" : f.state !== "friend" ? "Online" : f.direct ? "Online · direct connection" : f.trouble ? "Online · no direct connection" : "Online · connecting…"}</small>
           </span>
         </button>
         <button disabled={!canCall} onClick={() => void startCall(f.id, false)}><Phone />Voice</button>
