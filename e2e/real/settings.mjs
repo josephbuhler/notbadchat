@@ -9,7 +9,7 @@ import { host } from "../lib.mjs";
 const [, , app, screen] = process.argv;
 const run = (c) => { try { process.stdout.write(execSync(`${screen} ${c}`, { encoding: "utf8" })); } catch (e) { console.log(`command failed: ${c}\n${e.stdout}${e.stderr}`); } };
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
-const maya = await host(4831);
+const maya = await host(4831, { NOTBADCHAT_ONLINE: "1" });
 await maya.api("setup", { name: "Maya", email: "maya@example.com", avatar: "" });
 const { link } = await maya.api("invite");
 const log = join(mkdtempSync(join(tmpdir(), "settings-")), "selftest.log");

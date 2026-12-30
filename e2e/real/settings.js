@@ -18,7 +18,8 @@
     await wait(7000);
   };
   try {
-    await until("a friend", friend);
+    // Refused until the account is made.
+    await until("a friend", () => friend().catch(() => null), 100);
     await log(`STYLED ${CSS.supports("appearance: base-select")}`);
     (await until("Settings", () => document.querySelector('[aria-label="Settings"]'))).click();
     await until("the first page", () => button("You"));

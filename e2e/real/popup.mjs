@@ -13,7 +13,7 @@ const until = async (f, secs = 60) => { for (const end = Date.now() + secs * 100
 let failed = 0;
 const check = (what, ok, more = "") => { console.log(ok ? "ok  " : "FAIL", what, more); if (!ok) failed++; };
 
-const maya = await host(4821);
+const maya = await host(4821, { NOTBADCHAT_ONLINE: "1" });
 await maya.api("setup", { name: "Maya", email: "maya@example.com", avatar: "" });
 const { link } = await maya.api("invite");
 const heard = [];

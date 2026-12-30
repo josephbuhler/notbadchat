@@ -38,7 +38,8 @@ function Down { [W]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 60 }
 function Up { [W]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Milliseconds 60 }
 function Click($x, $y) { Point $x $y; Down; Up; Start-Sleep -Milliseconds 700 }
 function Drag($x, $y, $dx, $dy) { Point $x $y; Down; foreach ($i in 1..10) { [W]::mouse_event(1, $dx / 10, $dy / 10, 0, 0); Start-Sleep -Milliseconds 40 }; [void][W]::SetCursorPos($x + $dx, $y + $dy); Start-Sleep -Milliseconds 200; Up; Start-Sleep -Milliseconds 500 }
-function Reset { [void][W]::ShowWindow($h, 9); [void][W]::MoveWindow($h, 120, 60, 760, 560, $true); [void][W]::SetForegroundWindow($h); Start-Sleep -Milliseconds 700 }
+# Anything else that came to the front, such as a message from the test machine, is put away first.
+function Reset { $f = [W]::GetForegroundWindow(); if ($f -ne $h) { [void][W]::ShowWindow($f, 6) }; [void][W]::ShowWindow($h, 9); [void][W]::MoveWindow($h, 120, 60, 760, 560, $true); [void][W]::SetForegroundWindow($h); Start-Sleep -Milliseconds 700 }
 
 $p = Start-Process $App -PassThru
 foreach ($n in 1..60) { Start-Sleep 1; $p.Refresh(); if ($p.MainWindowHandle -ne 0 -and (Test-Path $env:SELFTEST_LOG) -and (Select-String $env:SELFTEST_LOG -Pattern '^LINK')) { break } }
@@ -82,7 +83,7 @@ Reset; $a = Rect; Point ($a.L + 300) ($a.T + 20); [W]::mouse_event(8, 0, 0, 0, 0
 # Settings is the last button of the bottom row, in the 30% wide sidebar.
 Reset; $a = Rect
 foreach ($x in 180..300) { if ($x % 20 -eq 0) { Click ($a.L + $x) ($a.B - 36) } }; Shot 'win-6-settings'
-Click $mx $my; Check 'Maximize works over an open dialog' ([W]::IsZoomed($h)); Click ($w.Right - 69) 20
+Reset; Click $mx $my; Check 'Maximize works over an open dialog' ([W]::IsZoomed($h)); Click ($w.Right - 69) 20
 Reset; Click ($a.Rt - 115) ($a.T + 20)
 # A slow machine takes a moment to put the window away.
 foreach ($n in 1..20) { if ([W]::IsIconic($h)) { break }; Start-Sleep -Milliseconds 200 }
