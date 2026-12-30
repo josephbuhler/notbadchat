@@ -4,7 +4,8 @@ name: Installer test
 on:
   workflow_dispatch:
   push:
-    branches: [installer]
+    branches: [main]
+    paths: [src-tauri/installer/**, e2e/real/installer.ps1, .github/workflows/installer.yml]
 permissions:
   contents: read
 env:
