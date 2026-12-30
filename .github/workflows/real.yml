@@ -42,6 +42,8 @@ jobs:
           source .github/shot.sh; seen=
           for n in $(seq 1500); do
             grep -qE '^(DONE|FAIL)' /tmp/selftest.log && break
+            # A person says yes when the Mac asks for the microphone or the local network.
+            osascript -e 'tell application "System Events" to tell process "UserNotificationCenter" to click button "Allow" of window 1' > /dev/null 2>&1 || true
             if [ -z "$seen" ] && grep -q '^CALL.*"video call"' /tmp/selftest.log; then seen=1; shot mac-3-call; fi
             if [ "$seen" = 1 ] && grep -q '^AWAY' /tmp/selftest.log; then seen=2; shot mac-5-call-while-minimized; fi
             sleep 2

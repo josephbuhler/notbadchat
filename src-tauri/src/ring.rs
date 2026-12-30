@@ -238,7 +238,28 @@ fn open(app: &AppHandle, c: &Call, rings: bool, n: u32) -> tauri::Result<Webview
     if let Some(args) = app.config().app.windows.first().and_then(|w| w.additional_browser_args.as_ref()) {
         b = b.additional_browser_args(args);
     }
-    b.build()
+    let w = b.build()?;
+    #[cfg(target_os = "macos")]
+    w.with_webview(show_own_address)?;
+    Ok(w)
+}
+
+/// The popup gets the picture of a call from the main window, inside this Mac. A page without a camera must
+/// hide its address behind a name on the local network, and that waits for a permission it does not need.
+#[cfg(target_os = "macos")]
+fn show_own_address(v: tauri::webview::PlatformWebview) {
+    use objc2::{msg_send, runtime::AnyObject, sel};
+    unsafe {
+        let view = v.inner() as *mut AnyObject;
+        let config: *mut AnyObject = msg_send![view, configuration];
+        let prefs: *mut AnyObject = msg_send![config, preferences];
+        let there: bool = msg_send![prefs, respondsToSelector: sel!(_setICECandidateFilteringEnabled:)];
+        if there {
+            let _: () = msg_send![prefs, _setICECandidateFilteringEnabled: false];
+        }
+        #[cfg(feature = "selftest")]
+        crate::selftest::selftest_log(format!("ADDRESS {there}"));
+    }
 }
 
 /// Sets the height. The first time, it also puts the popup in the corner. Later it stays where it was dragged.
@@ -320,10 +341,10 @@ fn stop(app: &AppHandle) {
 
 /// For the test on real machines.
 #[cfg(any(windows, target_os = "macos"))]
-fn heard(_s: Option<Sound>, _ok: bool) {
+fn heard(_s: Option<Sound>, _ok: bool, _asked: std::time::Instant) {
     #[cfg(feature = "selftest")]
     if let Some(s) = _s {
-        crate::selftest::selftest_log(format!("SOUND {} bytes, {}", s.wav().len(), if _ok { "playing" } else { "refused" }));
+        crate::selftest::selftest_log(format!("SOUND {} bytes, {} after {} ms", s.wav().len(), if _ok { "playing" } else { "refused" }, _asked.elapsed().as_millis()));
     }
 }
 
@@ -334,6 +355,7 @@ mod speaker {
     use windows::{Win32::Media::Audio::*, core::PCWSTR};
 
     pub fn play(_: &AppHandle, s: Option<Sound>) {
+        let asked = std::time::Instant::now();
         unsafe {
             let ok = match s {
                 Some(s) => {
@@ -342,35 +364,82 @@ mod speaker {
                 }
                 None => PlaySoundW(PCWSTR::null(), None, SND_FLAGS(0)),
             };
-            heard(s, ok.as_bool());
+            heard(s, ok.as_bool(), asked);
         }
     }
 }
 
+/// With the Mac's own player, as a program of its own: a Mac can take minutes to start its speakers when
+/// something is wrong with them, and neither the app nor the sound of a call may wait for that.
 #[cfg(target_os = "macos")]
 mod speaker {
     use super::*;
-    use objc2::{AnyThread, rc::Retained};
-    use objc2_app_kit::NSSound;
-    use objc2_foundation::NSData;
-    use std::cell::RefCell;
+    use std::{
+        env, fs,
+        process::{Child, Command},
+        sync::{
+            LazyLock,
+            mpsc::{Receiver, RecvTimeoutError, Sender, channel},
+        },
+        thread,
+        time::Instant,
+    };
 
-    thread_local!(static PLAYING: RefCell<Option<Retained<NSSound>>> = const { RefCell::new(None) });
+    static TO: LazyLock<Sender<Option<Sound>>> = LazyLock::new(|| {
+        let (to, from) = channel();
+        thread::spawn(move || run(from));
+        to
+    });
 
-    pub fn play(app: &AppHandle, s: Option<Sound>) {
-        let _ = app.run_on_main_thread(move || {
-            let next = s.and_then(|s| {
-                let sound = NSSound::initWithData(NSSound::alloc(), &NSData::with_bytes(s.wav()))?;
-                sound.setLoops(s.repeats());
-                Some(sound)
-            });
-            if let Some(old) = PLAYING.replace(next.clone()) {
-                old.stop();
+    pub fn play(_: &AppHandle, s: Option<Sound>) {
+        let _ = TO.send(s);
+    }
+
+    fn start(s: Sound) -> std::io::Result<Child> {
+        let file = env::temp_dir().join(format!("notbadchat-sound-{}.wav", s as u8));
+        if fs::read(&file).ok().as_deref() != Some(s.wav()) {
+            fs::write(&file, s.wav())?;
+        }
+        Command::new("/usr/bin/afplay").arg(file).spawn()
+    }
+
+    fn run(from: Receiver<Option<Sound>>) {
+        let mut next = from.recv().ok();
+        while let Some(s) = next {
+            next = match s {
+                Some(s) => sound(s, &from),
+                None => from.recv().ok(),
+            };
+        }
+    }
+
+    /// Plays until the next wish comes, and returns that.
+    fn sound(s: Sound, from: &Receiver<Option<Sound>>) -> Option<Option<Sound>> {
+        let asked = Instant::now();
+        let mut player = start(s);
+        heard(Some(s), player.is_ok(), asked);
+        loop {
+            let Ok(p) = &mut player else { return from.recv().ok() };
+            let got = from.recv_timeout(Duration::from_millis(50));
+            let ended = p.try_wait();
+            let over = !matches!(ended, Ok(None));
+            if over {
+                heard(Some(s), ended.is_ok_and(|e| e.is_some_and(|e| e.success())), asked);
             }
-            if let Some(sound) = next {
-                heard(s, sound.play());
+            match got {
+                Err(RecvTimeoutError::Timeout) if over && s.repeats() => player = start(s),
+                // A message sound is short. If it still plays now, the speakers are stuck.
+                Err(RecvTimeoutError::Timeout) if !over && (s.repeats() || asked.elapsed() < Duration::from_secs(5)) => {}
+                got => {
+                    let _ = p.kill();
+                    let _ = p.wait();
+                    return match got {
+                        Err(RecvTimeoutError::Timeout) => from.recv().ok(),
+                        got => got.ok(),
+                    };
+                }
             }
-        });
+        }
     }
 }
 

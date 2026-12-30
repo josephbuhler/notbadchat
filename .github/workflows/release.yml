@@ -59,7 +59,12 @@ jobs:
       - name: Publish
         run: |
           if ! gh release view "$VERSION" > /dev/null 2>&1; then
-            cat > notes.md <<'END'
+            # NEWS.md is about the version being released. Rewrite it for each one.
+            grep -q "^## New in ${VERSION#v}$" NEWS.md
+            cp NEWS.md notes.md
+            cat >> notes.md <<'END'
+          ## Download
+
           An early version for trying out. Once it is installed, it finds new versions by itself. It is not signed yet, so your computer will warn you the first time you open it. Automatic tests had a real Mac and a real Windows ARM PC chat and call each other over the internet, with a pretend camera and microphone.
 
           | Your computer | File that ends in |

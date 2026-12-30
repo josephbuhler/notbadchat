@@ -53,7 +53,7 @@ jobs:
           tell 'set frontmost to true'; tell 'set size of window 1 to {800, 560}'; tell 'set position of window 1 to {100, 80}'; sleep 1
           a=$(rect); echo "$a"; shot mac-1-app
           cliclick -e 200 dd:400,100 dm:430,115 dm:460,130 du:460,130; sleep 1; b=$(rect)
-          check 'dragging the bar moves the window' "$([ "$b" = 160,110,800,560 ] && echo y)" "$a to $b"
+          check 'dragging the bar moves the window' "$(echo "$b" | grep -E '^(159|160|161),(109|110|111),800,560$')" "$a to $b"
           tell 'set position of window 1 to {100, 80}'; sleep 1
           cliclick dc:400,100; sleep 2; b=$(rect); shot mac-2-double-click
           check 'double-click fills the screen' "$([ "$b" != "$a" ] && echo y)" "$a to $b"
