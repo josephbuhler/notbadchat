@@ -5,9 +5,9 @@ import { AiIcon, Dialog, Title } from "./parts";
 const Row = ({ icon: I, who, children }: { icon: LucideIcon; who: string; children: ReactNode }) => <li><I /><span><b>{who}</b><small>{children}</small></span></li>;
 
 /** What the app does and who can see what, in plain words. Change it whenever README's "What it protects" changes. */
-export function How({ onClose }: { onClose: () => void }) {
+export function HowText() {
   return (
-    <Dialog title="How it works" onClose={onClose}>
+    <>
       <section className="stack">
         <Title icon={Route}>App to app</Title>
         <div className="routes" role="img" aria-label="Chats and calls go straight to your friend's app. Only introductions go through a helper">
@@ -39,6 +39,9 @@ export function How({ onClose }: { onClose: () => void }) {
         <p>Other programs running on your computer could get at your chats, as with most apps.</p>
         <p>No outside expert has checked the app's security yet. The code is public, so anyone can look.</p>
       </section>
-    </Dialog>
+    </>
   );
 }
+
+/** The same words in their own window, for the welcome screen. Settings opens them on its Privacy page. */
+export const How = ({ onClose }: { onClose: () => void }) => <Dialog title="How it works" onClose={onClose}><HowText /></Dialog>;

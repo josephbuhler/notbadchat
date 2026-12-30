@@ -313,6 +313,8 @@ button.setting:hover:not(:disabled) { background: none; }
 button.setting:active:not(:disabled) { transform: none; }
 button.setting:hover b { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
 button.setting > svg:last-child { color: var(--quiet); }
+button.setting[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
+.how:not([hidden]) { display: flex; flex-direction: column; gap: 24px; }
 .avatar.ai { width: 40px; height: 40px; background: var(--ai); }
 .avatar.ai svg.lucide { width: 22px; height: 22px; }
 .switch { appearance: none; -webkit-appearance: none; flex: none; width: 44px; height: 26px; border-radius: 13px; border: 2px solid var(--edge); position: relative; }

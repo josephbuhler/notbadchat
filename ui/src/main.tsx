@@ -120,7 +120,7 @@ function Main({ me, reload }: { me: Profile; reload: () => void }) {
         </section>
       )}
       {dialog === "add" && <AddFriend onClose={() => setDialog("")} onAdded={(id) => { setCurrent(id); setDialog(""); }} />}
-      {dialog === "settings" && <Settings me={me} friends={friends} onClose={() => setDialog("")} onSaved={reload} onHow={() => setDialog("how")} />}
+      {dialog === "settings" && <Settings me={me} friends={friends} onClose={() => setDialog("")} onSaved={reload} />}
       {dialog === "how" && <How onClose={() => setDialog("")} />}
       {dialog === "info" && f && <FriendInfo f={f} onClose={() => setDialog("")} onGone={() => setDialog("")} />}
       <CallScreen friends={friends} me={me} />

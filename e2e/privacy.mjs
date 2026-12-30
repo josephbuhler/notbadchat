@@ -91,12 +91,19 @@ try {
 
   await button(a, "Settings").click();
   await button(a, "Privacy").click();
-  await a.getByRole("button", { name: "How it works and who sees what" }).click();
+  // It opens on the page itself, and closes again.
+  const how = a.getByRole("button", { name: "How it works and who sees what" });
+  assert.equal(await a.getByText("Not your IP address.").isVisible(), false);
+  await how.click();
   await a.getByText("Not your IP address.").waitFor();
-  await a.setViewportSize({ width: 1040, height: 1240 });
+  assert.ok(await a.getByRole("heading", { name: "Settings" }).isVisible(), "Settings stays open");
   await a.waitForTimeout(400);
   await a.screenshot({ path: join(shots, "25-how.png") });
-  await a.setViewportSize({ width: 1040, height: 900 });
+  await a.getByText("Who can see what").scrollIntoViewIfNeeded();
+  await a.getByText("Good to know").scrollIntoViewIfNeeded();
+  await a.screenshot({ path: join(shots, "25-how-more.png") });
+  await how.click();
+  await a.getByText("Not your IP address.").waitFor({ state: "hidden" });
   await button(a, "Close").click();
 
   // Whoever calls, neither side is told an address and neither tries any way but the tunnel.

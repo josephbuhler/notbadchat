@@ -1,8 +1,9 @@
-import { Archive, ArrowLeft, Camera, Check, ChevronRight, CircleArrowUp, EyeOff, Monitor, Moon, Palette, Plus, Sun, Trash2, User, X, type LucideIcon } from "lucide-react";
+import { Archive, ArrowLeft, Camera, Check, ChevronDown, ChevronRight, CircleArrowUp, EyeOff, Monitor, Moon, Palette, Plus, Sun, Trash2, User, X, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { call, cliPath, errorText, prepareAvatar, type Ai, type Friend, type Profile } from "./api";
 import { aiColor } from "./color";
 import { AiAvatar, AiChoice, AiIcon, Avatar, CopyButton, Fail, IconButton, Modal, Row, Switch, useAis } from "./parts";
+import { HowText } from "./How";
 import { setSounds, useSounds } from "./sounds";
 import { setMode, useMode, type Mode } from "./theme";
 import { Updates } from "./Update";
@@ -13,7 +14,7 @@ const PAGES = [
 ] as const satisfies readonly (readonly [string, string, LucideIcon])[];
 type PageId = (typeof PAGES)[number][0];
 
-export function Settings({ me, friends, onClose, onSaved, onHow }: { me: Profile; friends: Friend[]; onClose: () => void; onSaved: () => void; onHow: () => void }) {
+export function Settings({ me, friends, onClose, onSaved }: { me: Profile; friends: Friend[]; onClose: () => void; onSaved: () => void }) {
   const [page, setPage] = useState<PageId>("you");
   // Pressing "Your AIs" while one is open goes back to the list.
   const [visit, setVisit] = useState(0);
@@ -27,7 +28,7 @@ export function Settings({ me, friends, onClose, onSaved, onHow }: { me: Profile
           </nav>
           {page === "you" && <Page title="You" close={close}><You me={me} onSaved={onSaved} /></Page>}
           {page === "look" && <Page title="Look and sound" close={close}><Look /></Page>}
-          {page === "privacy" && <Page title="Privacy" close={close}><Privacy onHow={onHow} /></Page>}
+          {page === "privacy" && <Page title="Privacy" close={close}><Privacy /></Page>}
           {page === "ais" && <Ais key={visit} friends={friends.filter((f) => f.state === "friend")} close={close} />}
           {page === "backup" && <Page title="Backup" close={close}><Backup /></Page>}
           {page === "updates" && <Page title="Updates" close={close}><Updates /></Page>}
@@ -99,13 +100,15 @@ function Look() {
   );
 }
 
-function Privacy({ onHow }: { onHow: () => void }) {
+function Privacy() {
+  const [open, setOpen] = useState(false);
   return (
     <>
       <p>Chats and calls go straight between you and your friends. They can see your IP address. People who aren't your friends can't.</p>
       <div className="rows">
-        <button className="setting" onClick={onHow}><span><b>How it works and who sees what</b><small>What friends, AIs and others can and can't see.</small></span><ChevronRight /></button>
+        <button className="setting" aria-expanded={open} aria-controls="how" onClick={() => setOpen(!open)}><span><b>How it works and who sees what</b><small>What friends, AIs and others can and can't see.</small></span><ChevronDown /></button>
       </div>
+      <div id="how" className="how" hidden={!open}><HowText /></div>
     </>
   );
 }
