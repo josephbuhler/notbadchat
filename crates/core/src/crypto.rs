@@ -70,6 +70,15 @@ pub fn save_key(dir: &Path, key: &Key) -> Result<()> {
     keychain::save(dir, key)
 }
 
+/// One person's half of a safety number: six groups of five digits, about 100 bits, from their public key.
+/// Each half stands alone, so finding a key that looks like another person's means matching all of a half.
+pub fn digits(public: &[u8; 32]) -> Vec<String> {
+    use sha2::{Digest, Sha512};
+    let h = Sha512::new().chain_update(b"notbadchat safety number 1").chain_update(public).finalize();
+    let group = |b: &[u8]| b.iter().fold(0u64, |n, b| n << 8 | u64::from(*b)) % 100_000;
+    h.chunks(5).take(6).map(|b| format!("{:05}", group(b))).collect()
+}
+
 pub fn write_private(path: &Path, data: &[u8]) -> Result<()> {
     use std::io::Write;
     let mut o = std::fs::OpenOptions::new();

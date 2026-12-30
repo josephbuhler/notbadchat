@@ -77,6 +77,9 @@ pub struct Friend {
     pub ai_muted_by_them: bool,
     /// Their app understands reactions. None until they have connected to a version of ours that asks.
     pub reacts: Option<bool>,
+    /// The person compared safety numbers with this friend. The number comes from both keys, and `id` is their key,
+    /// so this can never carry over to someone else.
+    pub verified: bool,
 }
 
 impl Friend {

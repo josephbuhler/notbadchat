@@ -22,8 +22,15 @@ export interface Friend extends Profile {
   ais: Record<string, { send: AiSend; read: boolean }>; mute_ai: boolean; ai_muted_by_them: boolean;
   /** False when their app is too old for replies and reactions. Null until they have connected. */
   reacts: boolean | null;
+  /** You compared safety numbers with them. */
+  verified: boolean;
+  /** You hide your IP address. */
+  hidden: boolean;
   online: boolean; direct: boolean | null; unread: number; waiting: number; approval: string | null; last: Message | null;
 }
+export interface State { ready: boolean; me: Profile | null; hide_ip: boolean }
+/** Half of a safety number, from one person's key. */
+export interface Half { digits: string[]; mine: boolean }
 export type AppEvent =
   | { type: "friends" }
   | { type: "update" }

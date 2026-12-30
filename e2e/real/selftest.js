@@ -54,12 +54,14 @@
   }
   const add = Real.prototype.addIceCandidate;
   Real.prototype.addIceCandidate = function (c) { this.tunnelPort = Number(c?.candidate?.split(" ")[5]); return add.call(this, c).then(() => mark(`tunnel ${c?.candidate} added`), (e) => { mark(`tunnel ${c?.candidate} refused: ${e}`); throw e; }); };
+  let hiding = false;
   async function inCall(name, video) {
     await until(`${name} to connect`, () => /\d:\d\d/.test(document.querySelector(".caller")?.innerText ?? ""), 60);
     await until(`${name} to carry media`, async () => { const s = await stats(); return s.audio > 100 && (!video || s.video > 40); }, 60);
     await wait(8000);
-    const s = await stats();
-    await log("CALL", { name, ...s, way: s.remote === s.tunnel ? "chat connection" : "direct" });
+    const s = await stats(), way = s.remote === s.tunnel ? "chat connection" : "direct";
+    await log("CALL", { name, ...s, way });
+    if (hiding && way === "direct") throw new Error("a hidden address was used");
   }
   /** Not in front, the app rings in its popup and not in this page, so this does what the popup's button does. */
   const answer = () => until("the call to ring", () => {
@@ -155,6 +157,15 @@
     await talk("voice call", "Voice", !host);
     window.noDirect = true;
     await talk("video call without a direct path", "Video", !host);
+    // The host hides its IP address. Nothing but the app itself keeps the call off the direct path now.
+    window.noDirect = false;
+    await meet("hiding next");
+    await wait(3000);
+    if (host) await api("hide_ip", { on: true });
+    hiding = true;
+    await until("the friend through a relay", async () => { const x = await friend(); return x.online && x.direct === false; }, 120);
+    await log("HIDDEN", { relayed: true });
+    await talk("video call with a hidden address", "Video", host);
     await meet("bye");
     await wait(3000);
     await log(failed ? "FAIL" : "DONE", `${failed} calls failed`);

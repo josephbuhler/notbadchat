@@ -5,7 +5,7 @@ import { Bar } from "./Bar";
 import { startCall, useCall } from "./call";
 import { aiColor, colorOf } from "./color";
 import { EmojiPicker } from "./Emoji";
-import { Avatar, AiIcon, Fail, IconButton } from "./parts";
+import { Avatar, AiIcon, Checked, Fail, IconButton } from "./parts";
 
 const cache = new Map<string, string>();
 
@@ -268,8 +268,8 @@ export function Chat({ f, me, onInfo }: { f: Friend; me: string; onInfo: () => v
         <button className="who" onClick={onInfo} aria-label={`About ${f.name}`}>
           <Avatar who={f} size={48} online={f.online} />
           <span>
-            <b>{f.name}</b>
-            <small className="status"><i className={f.online ? "dot on" : "dot"} />{f.online ? (f.direct === false ? "Online · through a relay" : f.direct ? "Online · direct connection" : "Online") : "Offline"}</small>
+            <span className="name"><b>{f.name}</b>{f.verified && <Checked f={f} />}</span>
+            <small className="status"><i className={f.online ? "dot on" : "dot"} />{f.online ? (f.direct === false ? (f.hidden ? "Online · IP address hidden" : "Online · through a relay") : f.direct ? "Online · direct connection" : "Online") : "Offline"}</small>
           </span>
         </button>
         <button disabled={!canCall} onClick={() => void startCall(f.id, false)}><Phone />Voice</button>

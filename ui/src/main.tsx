@@ -1,13 +1,14 @@
-import { Check, Search as SearchIcon, Settings as Gear, UserPlus, X } from "lucide-react";
+import { Check, Info, Search as SearchIcon, Settings as Gear, UserPlus, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { call, errorText, onEvent, onCallChoice, tellCall, type Friend, type Message, type Profile } from "./api";
+import { call, errorText, onEvent, onCallChoice, tellCall, type Friend, type Message, type Profile, type State } from "./api";
 import { Bar } from "./Bar";
 import { acceptCall, endCall, onSignal, watchPopup } from "./call";
 import { CallScreen, CallSound, SideCall } from "./CallScreen";
 import { Chat } from "./Chat";
 import { assignColors, colorOf } from "./color";
 import { AddFriend, FriendInfo, Settings } from "./Dialogs";
+import { How } from "./How";
 import { Avatar, Fail, IconButton } from "./parts";
 import { Popup, Ringing } from "./Ringing";
 import { Setup } from "./Setup";
@@ -55,7 +56,7 @@ function Search({ friends, onOpen }: { friends: Friend[]; onOpen: (id: string) =
 function Main({ me, reload }: { me: Profile; reload: () => void }) {
   const [friends, setFriends] = useState<Friend[] | null>(null);
   const [current, setCurrent] = useState("");
-  const [dialog, setDialog] = useState<"" | "add" | "settings" | "info">("");
+  const [dialog, setDialog] = useState<"" | "add" | "settings" | "info" | "how">("");
   const load = useCallback(() => call<Friend[]>("friends").then((all) => { assignColors(all.map((f) => f.id)); setFriends(all); }, () => {}), []);
   useEffect(() => {
     void load();
@@ -113,10 +114,12 @@ function Main({ me, reload }: { me: Profile; reload: () => void }) {
           <h2>Welcome, {me.name}</h2>
           <p>Send a friend your invite link to start.</p>
           <button className="main" onClick={() => setDialog("add")}><UserPlus />Add a friend</button>
+          <button onClick={() => setDialog("how")}><Info />How it works</button>
         </section>
       )}
       {dialog === "add" && <AddFriend onClose={() => setDialog("")} onAdded={(id) => { setCurrent(id); setDialog(""); }} />}
-      {dialog === "settings" && <Settings me={me} friends={friends} onClose={() => setDialog("")} onSaved={reload} />}
+      {dialog === "settings" && <Settings me={me} friends={friends} onClose={() => setDialog("")} onSaved={reload} onHow={() => setDialog("how")} />}
+      {dialog === "how" && <How onClose={() => setDialog("")} />}
       {dialog === "info" && f && <FriendInfo f={f} onClose={() => setDialog("")} onGone={() => setDialog("")} />}
       <CallScreen friends={friends} me={me} />
       <CallSound />
@@ -125,9 +128,9 @@ function Main({ me, reload }: { me: Profile; reload: () => void }) {
 }
 
 function App() {
-  const [state, setState] = useState<{ ready: boolean; me: Profile | null } | null>(null);
+  const [state, setState] = useState<State | null>(null);
   const [error, setError] = useState("");
-  const load = useCallback(() => call<{ ready: boolean; me: Profile | null }>("state").then(setState, (e) => setError(errorText(e))), []);
+  const load = useCallback(() => call<State>("state").then(setState, (e) => setError(errorText(e))), []);
   useEffect(() => void load(), [load]);
   if (error) return <main className="setup"><div className="card stack"><Fail text={error} /></div></main>;
   if (!state) return null;

@@ -1,6 +1,7 @@
 //! Everything NotBadChat does apart from drawing the window.
 mod cli_server;
 mod crypto;
+mod hide;
 mod net;
 mod node;
 pub mod store;

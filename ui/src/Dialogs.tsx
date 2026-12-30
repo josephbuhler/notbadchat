@@ -1,7 +1,8 @@
-import { Archive, Ban, Check, Copy, Download, Link, Monitor, Moon, Palette, Plus, RefreshCw, Sun, Trash2, User, UserMinus, Volume2, X, type LucideIcon } from "lucide-react";
+import { Archive, Ban, Check, Copy, Download, EyeOff, Info, Link, Monitor, Moon, Palette, Plus, RefreshCw, ShieldCheck, Sun, Trash2, User, UserMinus, Volume2, X, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
-import { call, cliPath, errorText, type Ai, type Friend, type Profile } from "./api";
-import { aiColor } from "./color";
+import { call, cliPath, errorText, type Ai, type Friend, type Half, type Profile, type State } from "./api";
+import { useCall } from "./call";
+import { aiColor, colorOf } from "./color";
 import { Avatar, AiChoice, AiIcon, Dialog, Fail, Title } from "./parts";
 import { setMode, useMode, type Mode } from "./theme";
 import { setSounds, useSounds } from "./sounds";
@@ -130,12 +131,37 @@ function AiSettings({ friends }: { friends: Friend[] }) {
   );
 }
 
+/** Both people see the same two halves in the same order, each in its owner's color. */
+function SafetyNumber({ f }: { f: Friend }) {
+  const [halves, setHalves] = useState<Half[]>([]);
+  const [error, setError] = useState("");
+  const mark = (verified: boolean) => void call("set_friend", { id: f.id, verified }).then(() => setError(""), (e) => setError(errorText(e)));
+  useEffect(() => void call<Half[]>("safety_number", { id: f.id }).then(setHalves, (e) => setError(errorText(e))), [f.id]);
+  return (
+    <section className="stack">
+      <Title icon={ShieldCheck}>{f.verified ? `You checked that this is ${f.name}` : `Is this really ${f.name}?`}</Title>
+      {!f.verified && <p>{f.name} sees this same number after clicking your name. Compare it in person or on a video call, not in a message.</p>}
+      <div className="safety" style={colorOf(f.id)} role="group" aria-label="Safety number">
+        {halves.map((h) => <div key={h.digits.join()} className={h.mine ? "by-me" : "by-them"}>{h.digits.map((d, i) => <span key={i}>{d}</span>)}</div>)}
+      </div>
+      {f.verified ? <div className="row"><button onClick={() => mark(false)}><X />Undo</button></div> : (
+        <>
+          <div className="row"><button className="main" disabled={!halves.length} onClick={() => mark(true)}><Check />The numbers match</button></div>
+          <small>If they differ, this may be someone posing as {f.name}. Remove them, and swap new links in person. If {f.name} has no number, their app needs an update.</small>
+        </>
+      )}
+      <Fail text={error} />
+    </section>
+  );
+}
+
 export function FriendInfo({ f, onClose, onGone }: { f: Friend; onClose: () => void; onGone: () => void }) {
   const [ais] = useAis();
   const [sure, setSure] = useState<"" | "remove_friend" | "block_friend">("");
   return (
     <Dialog title={f.name} head={f} onClose={onClose}>
       <span className="email">{f.email || "Waiting for them to accept"}</span>
+      {f.state === "friend" && <SafetyNumber f={f} />}
       {f.state === "friend" && (
         <section className="stack">
           <Title icon={AiIcon}>Your AIs and {f.name}</Title>
@@ -195,7 +221,32 @@ function Sounds() {
   );
 }
 
-export function Settings({ me, friends, onClose, onSaved }: { me: Profile; friends: Friend[]; onClose: () => void; onSaved: () => void }) {
+function Privacy({ onHow }: { onHow: () => void }) {
+  const [on, setOn] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const inCall = !!useCall();
+  const load = () => call<State>("state").then((s) => setOn(s.hide_ip), (e) => setError(errorText(e)));
+  useEffect(() => void load(), []);
+  const change = async (v: boolean) => {
+    setBusy(true);
+    setError("");
+    try { await call("hide_ip", { on: v }); } catch (e) { setError(errorText(e)); }
+    await load();
+    setBusy(false);
+  };
+  return (
+    <section className="stack">
+      <Title icon={EyeOff}>Privacy</Title>
+      <label className="check"><input type="checkbox" checked={!!on} disabled={on === null || busy || inCall} onChange={(e) => void change(e.target.checked)} />Hide my IP address from friends</label>
+      <small>{inCall ? "You can change this after your call." : busy ? "Reconnecting…" : "Your IP address shows roughly where you are. When this is on, chats and calls always go through a relay. It can't read them, but it still sees your address. Calls may lag more, and friends you had before may have seen it already."}</small>
+      <div className="row"><button onClick={onHow}><Info />How it works and who sees what</button></div>
+      <Fail text={error} />
+    </section>
+  );
+}
+
+export function Settings({ me, friends, onClose, onSaved, onHow }: { me: Profile; friends: Friend[]; onClose: () => void; onSaved: () => void; onHow: () => void }) {
   const [pass, setPass] = useState("");
   const [saved, setSaved] = useState("");
   const [error, setError] = useState("");
@@ -212,6 +263,7 @@ export function Settings({ me, friends, onClose, onSaved }: { me: Profile; frien
       </section>
       <Look />
       <Sounds />
+      <Privacy onHow={onHow} />
       <AiSettings friends={friends.filter((f) => f.state === "friend")} />
       <form className="stack" onSubmit={backup}>
         <Title icon={Archive}>Backup</Title>

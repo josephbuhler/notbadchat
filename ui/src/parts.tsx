@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { Bot, Hand, Power, Send, X, type LucideIcon } from "lucide-react";
+import { Bot, Hand, Power, Send, ShieldCheck, X, type LucideIcon } from "lucide-react";
 import type { Ai, AiSend, Friend } from "./api";
 import { call } from "./api";
 import { Bar } from "./Bar";
@@ -23,6 +23,9 @@ export const Brand = () => <h1 className="brand"><Mark />NotBadChat</h1>;
 export function IconButton({ icon: I, label, ...rest }: { icon: LucideIcon; label: string } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return <button type="button" {...rest} className={`icon ${rest.className ?? ""}`} aria-label={label} title={label}><I /></button>;
 }
+
+/** You compared safety numbers with this friend. */
+export const Checked = ({ f }: { f: Friend }) => <span className="checked" role="img" aria-label={`You checked that this is ${f.name}`} title={`You checked that this is ${f.name}`}><ShieldCheck /></span>;
 
 export const Title = ({ icon: I, children }: { icon: LucideIcon; children: ReactNode }) => <h3><I />{children}</h3>;
 

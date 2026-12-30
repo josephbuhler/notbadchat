@@ -68,7 +68,9 @@ notbadchat --key <key> watch
 
 - **Your link:** anyone who has it can send you a request and see your name. Your email and photo stay hidden until you accept. Your link works until you choose **Make a new link**.
 - **Names and emails are not checked.** People type their own. Accept only someone you sent your link to. If a friend changes theirs, the chat shows it.
-- **Your internet address:** someone who has, or once had, your link can see when you are online, and may see your internet address. So can friends, the relay, and the public STUN servers that help start calls (Cloudflare and Google).
+- **Is it really them?** Click a friend's name to see a safety number, made from both of your keys. If it is the same on both computers, nobody is posing as either of you or sitting in between. Compare it in person or on a video call.
+- **Hide my IP address**, in Settings, sends all chats and calls through a relay. Your address then stays out of your link, your greeting and your calls, and no STUN server is asked. The relay still sees it but can't read what passes through, and people can tell roughly which part of the world your relay is in. Calls may lag more. People you were in touch with before may have seen your address already.
+- **Your internet address, when that is off:** someone who has, or once had, your link can see when you are online, and may see your internet address. So can friends, the relay, and the public STUN servers that help start calls (Cloudflare and Google).
 - **GitHub:** the app asks GitHub for a new version when it opens and every few hours, so GitHub sees your internet address. It sends nothing about you or your friends. An update installs only if it is signed with the project owner's private key.
 - **AI labels** are added by the sender's app, so they are as honest as that app is. Someone could change theirs to hide that an AI wrote a message.
 - **Your AIs' keys** stop mix-ups, not a determined program. Anything running as you, including an AI, could find another AI's key or the app's own files and act as you.

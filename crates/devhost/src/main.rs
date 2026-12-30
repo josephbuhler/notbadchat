@@ -1,4 +1,5 @@
 //! `notbadchat-devhost <port> <data-dir> <ui-dir>`: the real core and the real screens in a browser.
+//! `notbadchat-devhost relay`: a relay on this computer. Give its address to the others as TEST_RELAY.
 use anyhow::Result;
 use axum::{
     Json, Router,
@@ -7,6 +8,7 @@ use axum::{
     response::{IntoResponse, Sse, sse::Event},
     routing::{get, post},
 };
+use iroh::{RelayMode, endpoint::Builder, tls::CaTlsConfig};
 use notbadchat_core::{Node, Options};
 use serde_json::{Value, json};
 use std::path::{Component, Path, PathBuf};
@@ -18,7 +20,12 @@ struct App(Node, PathBuf);
 #[tokio::main]
 async fn main() -> Result<()> {
     let a: Vec<String> = std::env::args().collect();
-    let node = Node::open(Options { dir: a[2].clone().into(), local_only: true }).await?;
+    if a[1] == "relay" {
+        let (_, url, _server) = iroh::test_utils::run_relay_server().await?;
+        println!("{url}");
+        return Ok(std::future::pending().await);
+    }
+    let node = Node::open(Options { dir: a[2].clone().into(), local_only: true, network: Some(with_relay) }).await?;
     let app = Router::new()
         .route("/api", post(api))
         .route("/events", get(events))
@@ -28,6 +35,13 @@ async fn main() -> Result<()> {
     let l = tokio::net::TcpListener::bind(("127.0.0.1", a[1].parse::<u16>()?)).await?;
     axum::serve(l, app).await?;
     Ok(())
+}
+
+fn with_relay(b: Builder) -> Builder {
+    match std::env::var("TEST_RELAY").ok().and_then(|url| url.parse().ok()) {
+        Some(url) => b.relay_mode(RelayMode::custom([url])).ca_tls_config(CaTlsConfig::insecure_skip_verify()),
+        None => b,
+    }
 }
 
 async fn api(State(App(node, _)): State<App>, Json(b): Json<Value>) -> Json<Value> {

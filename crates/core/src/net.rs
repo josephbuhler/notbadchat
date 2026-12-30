@@ -3,6 +3,7 @@
 //! Each side opens one long-lived "control" stream for everything small, so order is kept, and one
 //! short stream per image, so a big image never delays a ringing call.
 use crate::{
+    hide,
     node::{Inner, check_ai_name, now},
     store::{AiLabel, Author, Body, FriendState, ImageInfo, Message, MsgState, Profile, Reaction},
 };
@@ -225,8 +226,12 @@ impl Inner {
             }
             Wire::React { msg, rev, emoji } => self.on_react(id, peer, Reaction { msg, rev, emoji }),
             Wire::ReactAck { msg, rev } => self.store().reaction_sent(id, &msg, rev),
-            Wire::Signal { call, kind, data } => {
+            Wire::Signal { call, kind, mut data } => {
                 if self.is_friend(id) {
+                    // Our call engine would knock on every address in here, and so show them ours.
+                    if self.hidden() {
+                        hide::call_addresses(&mut data);
+                    }
                     self.emit(json!({"type": "signal", "peer": id, "call": call, "kind": kind, "data": data}));
                 }
                 Ok(())

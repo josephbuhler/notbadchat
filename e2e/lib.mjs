@@ -18,9 +18,9 @@ export function launch(camera) {
 }
 
 /** One running copy of NotBadChat with its own data folder. */
-export async function host(port) {
+export async function host(port, env = {}) {
   const dir = mkdtempSync(join(tmpdir(), "notbadchat-"));
-  const child = spawn("target/debug/notbadchat-devhost", [port, dir, "dist"], { stdio: "inherit" });
+  const child = spawn("target/debug/notbadchat-devhost", [port, dir, "dist"], { stdio: "inherit", env: { ...process.env, ...env } });
   const url = `http://127.0.0.1:${port}`;
   const api = async (cmd, args = {}) => {
     const v = await (await fetch(`${url}/api`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cmd, args }) })).json();
@@ -31,12 +31,22 @@ export async function host(port) {
     try { await api("state"); break; } catch (e) { if (n > 80) throw e; await new Promise((r) => setTimeout(r, 100)); }
   }
   return {
-    url, api,
+    url, api, pid: child.pid,
     /** Runs the command as one of this person's AIs. */
     cli: (key, ...a) => execFileSync("target/debug/notbadchat", ["--key", key, ...a], { env: { ...process.env, NOTBADCHAT_DIR: dir }, encoding: "utf8" }),
     kill: () => child.kill(),
     remove: () => { child.kill(); rmSync(dir, { recursive: true, force: true }); },
   };
+}
+
+/** A relay on this computer. */
+export async function relay() {
+  const child = spawn("target/debug/notbadchat-devhost", ["relay"], { stdio: ["ignore", "pipe", "inherit"] });
+  const url = await new Promise((ok, no) => {
+    child.stdout.once("data", (d) => ok(String(d).trim()));
+    child.once("exit", () => no(new Error("the relay did not start")));
+  });
+  return { url, kill: () => child.kill() };
 }
 
 export function png(w, h) {

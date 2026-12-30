@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { call, errorText, onPopup, tellCall, tellPopup, type AppEvent } from "./api";
+import { call, errorText, onPopup, tellCall, tellPopup, type AppEvent, type State } from "./api";
 
 type Phase = "calling" | "ringing" | "connecting" | "live" | "ended";
 export interface CallView {
@@ -90,8 +90,12 @@ async function media(video: boolean) {
   }
 }
 
-function connection(id: string, local: MediaStream) {
-  const p = new RTCPeerConnection(ICE);
+/** Someone who hides their IP address asks no STUN server. The core takes the addresses out of what both sides
+    send, so the only way left is the tunnel. See crates/core/src/hide.rs. */
+const servers = async () => ((await call<State>("state")).hide_ip ? { ...ICE, iceServers: [] } : ICE);
+
+function connection(id: string, local: MediaStream, ice: RTCConfiguration) {
+  const p = new RTCPeerConnection(ice);
   const remote = new MediaStream();
   local.getTracks().forEach((t) => p.addTrack(t, local));
   p.ontrack = (e) => {
@@ -151,10 +155,11 @@ export async function startCall(peer: string, video: boolean) {
   tell("on");
   set({});
   try {
+    const ice = await servers();
     const local = await media(video);
     if (!isNow(id, "calling")) return local.getTracks().forEach((t) => t.stop());
     set({ local, hasCamera: local.getVideoTracks().length > 0 });
-    const p = (pc = connection(id, local));
+    const p = (pc = connection(id, local, ice));
     if (video && !local.getVideoTracks().length) p.addTransceiver("video", { direction: "recvonly" });
     await p.setLocalDescription(await p.createOffer());
     const sdp = await gathered(p);
@@ -179,11 +184,12 @@ export async function acceptCall() {
   set({ phase: "connecting" });
   connectBy(id);
   try {
+    const ice = await servers();
     const local = await media(video);
     if (!isNow(id, "connecting")) return local.getTracks().forEach((t) => t.stop());
     set({ local, hasCamera: local.getVideoTracks().length > 0 });
     connectBy(id);
-    const p = (pc = connection(id, local));
+    const p = (pc = connection(id, local, ice));
     await p.setRemoteDescription({ type: "offer", sdp });
     await p.setLocalDescription(await p.createAnswer());
     void addTunnel(p, view.peer, id);

@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use std::{path::Path, process::Command, time::Duration};
 
 async fn node(dir: &Path) -> Node {
-    Node::open(Options { dir: dir.into(), local_only: true }).await.unwrap()
+    Node::open(Options { dir: dir.into(), local_only: true, network: None }).await.unwrap()
 }
 async fn person(dir: &Path, name: &str) -> Node {
     let n = node(dir).await;
@@ -360,4 +360,116 @@ async fn replies_and_reactions_reach_the_friend() {
         let raw = std::fs::read(f.unwrap().path()).unwrap();
         assert!(!raw.windows(4).any(|w| w == "🔥".as_bytes() || w == "🙏".as_bytes()));
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn both_friends_see_the_same_safety_number() {
+    let (da, db, dc) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (a, b, c) = (person(da.path(), "Ann").await, person(db.path(), "Bob").await, person(dc.path(), "Bob").await);
+    let (a_id, b_id) = befriend(&a, &b).await;
+    let (x, y) = (call(&a, "safety_number", json!({"id": b_id})).await, call(&b, "safety_number", json!({"id": a_id})).await);
+    for n in 0..2 {
+        assert_eq!(x[n]["digits"], y[n]["digits"]);
+        assert_eq!(x[n]["digits"].as_array().unwrap().len(), 6);
+        assert_ne!(x[n]["mine"], y[n]["mine"]);
+    }
+    assert_ne!(x[0]["digits"], x[1]["digits"]);
+
+    // Only for this friend and only here, and another Bob gets another number.
+    call(&a, "set_friend", json!({"id": b_id, "verified": true})).await;
+    assert_eq!(friend(&a).await.unwrap()["verified"], true);
+    assert_eq!(friend(&b).await.unwrap()["verified"], false);
+    let link = call(&a, "invite", json!({})).await["link"].clone();
+    call(&c, "add_friend", json!({"link": link})).await;
+    let other = until("the other Bob", || async {
+        call(&a, "friends", Value::Null).await.as_array()?.iter().find(|f| f["state"] == "pending_in").cloned()
+    })
+    .await;
+    let other = json!({"id": other["id"]});
+    assert!(a.handle("set_friend", json!({"id": other["id"], "verified": true})).await.is_err(), "not before accepting");
+    call(&a, "accept_friend", other.clone()).await;
+    assert_ne!(call(&a, "safety_number", other.clone()).await, x);
+    let list = call(&a, "friends", Value::Null).await;
+    assert_eq!(list.as_array().unwrap().iter().find(|f| f["id"] == other["id"]).unwrap()["verified"], false);
+
+    // Someone removed starts over.
+    call(&a, "remove_friend", json!({"id": b_id})).await;
+    let link = call(&a, "invite", json!({"fresh": true})).await["link"].clone();
+    call(&b, "add_friend", json!({"link": link})).await;
+    let back = until("Bob again", || async {
+        call(&a, "friends", Value::Null).await.as_array()?.iter().find(|f| f["id"] == b_id.as_str()).cloned()
+    })
+    .await;
+    assert_eq!(back["verified"], false);
+}
+
+static RELAY: std::sync::OnceLock<iroh::RelayMap> = std::sync::OnceLock::new();
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hidden_address_reaches_nobody() {
+    use iroh::{RelayMode, tls::CaTlsConfig};
+    let (map, _, _relay) = iroh::test_utils::run_relay_server().await.unwrap();
+    RELAY.set(map).unwrap();
+    let open = async |dir: &Path| {
+        let network = |b: iroh::endpoint::Builder| {
+            b.relay_mode(RelayMode::Custom(RELAY.get().unwrap().clone())).ca_tls_config(CaTlsConfig::insecure_skip_verify())
+        };
+        Node::open(Options { dir: dir.into(), local_only: true, network: Some(network) }).await.unwrap()
+    };
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (a, b) = (open(da.path()).await, open(db.path()).await);
+    for (n, name) in [(&a, "Ann"), (&b, "Bob")] {
+        call(n, "setup", json!({"name": name, "email": format!("{name}@example.com")})).await;
+    }
+    // In tests, a link holds the address the app would give out.
+    let shared = async || {
+        use base64::Engine;
+        let link = call(&a, "invite", json!({})).await["link"].as_str().unwrap().to_string();
+        let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(link.rsplit('/').next().unwrap()).unwrap();
+        serde_json::from_slice::<Value>(&raw).unwrap()["addr"]["addrs"].to_string()
+    };
+    let with_relay = || async { shared().await.contains("Relay").then_some(()) };
+    until("the relay", with_relay).await;
+    assert!(shared().await.contains("Ip"), "{}", shared().await);
+    let (a_id, b_id) = befriend(&a, &b).await;
+    let direct = |want: bool| {
+        let (a, b) = (&a, &b);
+        move || async move { (friend(a).await?["direct"] == want && friend(b).await?["direct"] == want).then_some(()) }
+    };
+    until("a direct path", direct(true)).await;
+
+    // Ann hides. Bob still knows her old address, and yet they only meet at the relay.
+    call(&a, "hide_ip", json!({"on": true})).await;
+    until("the relay again", with_relay).await;
+    assert!(!shared().await.contains("Ip"), "{}", shared().await);
+    until("a relayed path", direct(false)).await;
+    call(&a, "send", json!({"id": b_id, "text": "hidden hello"})).await;
+    until("delivery", || async { (texts(&a, &b_id).await.last()?.1 == "delivered").then_some(()) }).await;
+
+    // What the two call engines tell each other has no address either, in both directions.
+    let sdp = "v=0\r\nc=IN IP4 203.0.113.7\r\na=candidate:1 1 udp 2 203.0.113.7 5000 typ host\r\na=mid:0\r\n";
+    for (from, to, id) in [(&a, &b, &b_id), (&b, &a, &a_id)] {
+        let mut events = to.events();
+        call(from, "signal", json!({"id": id, "call": "c", "kind": "offer", "data": {"sdp": sdp}})).await;
+        let got = loop {
+            let e = tokio::time::timeout(Duration::from_secs(10), events.recv()).await.unwrap().unwrap();
+            if e["type"] == "signal" {
+                break e["data"]["sdp"].clone();
+            }
+        };
+        assert_eq!(got, "v=0\r\nc=IN IP4 0.0.0.0\r\na=mid:0\r\n");
+    }
+    for _ in 0..30 {
+        assert_ne!(friend(&b).await.unwrap()["direct"], true);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    // It is still on after a restart, and can be switched off again.
+    a.close().await;
+    drop(a);
+    let a = open(da.path()).await;
+    assert_eq!(call(&a, "state", Value::Null).await["hide_ip"], true);
+    until("both back", || async { (friend(&a).await?["direct"] == false && friend(&b).await?["online"] == true).then_some(()) }).await;
+    call(&a, "hide_ip", json!({"on": false})).await;
+    until("a direct path again", || async { (friend(&a).await?["direct"] == true).then_some(()) }).await;
 }

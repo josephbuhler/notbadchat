@@ -139,7 +139,7 @@ fn main() {
             }
         })
         .setup(|app| {
-            let core = block_on(Node::open(Options { dir: default_dir(), local_only: false }));
+            let core = block_on(Node::open(Options { dir: default_dir(), ..Default::default() }));
             if let Ok(node) = &core {
                 tauri::async_runtime::spawn(forward(app.handle().clone(), node.clone()));
             }

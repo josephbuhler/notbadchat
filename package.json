@@ -9,7 +9,7 @@
     "cli": "node scripts/sidecar.mjs",
     "dev": "npm run cli && tauri dev",
     "app": "npm run cli && tauri build",
-    "e2e": "node e2e/run.mjs",
+    "e2e": "node e2e/run.mjs && node e2e/privacy.mjs",
     "preview": "node e2e/preview.mjs"
   },
   "dependencies": {
