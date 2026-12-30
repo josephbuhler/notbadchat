@@ -3,7 +3,7 @@
 //! Each side opens one long-lived "control" stream for everything small, so order is kept, and one
 //! short stream per image, so a big image never delays a ringing call.
 use crate::{
-    hide,
+    checks, hide,
     node::{Inner, check_ai_name, now},
     store::{AiLabel, Author, Body, FriendState, ImageInfo, Message, MsgState, Profile, Reaction},
 };
@@ -11,13 +11,33 @@ use anyhow::{Result, bail, ensure};
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 use tokio::sync::mpsc;
 
 pub const ALPN: &[u8] = b"notbadchat/2";
 pub const MAX_IMAGE: usize = 10 * 1024 * 1024;
 pub const MAX_TEXT: usize = 20_000;
 const MAX_FRAME: usize = 1024 * 1024;
+/// A greeting with a photo fits. Someone who is not a friend yet gets no more than this.
+const MAX_FIRST_FRAME: usize = 256 * 1024;
+/// How long one message, and one image, may take to arrive once it has started.
+const FRAME_FOR: Duration = Duration::from_secs(60);
+const IMAGE_FOR: Duration = Duration::from_secs(600);
+/// What may wait in memory to be sent to one friend. The last places are kept for answers to what they send.
+const QUEUE: usize = 256;
+const FOR_ANSWERS: usize = 32;
+/// Connections from people who are not friends yet, all together, and from any one person.
+pub const MAX_STRANGERS: usize = 24;
+pub const MAX_EACH: usize = 6;
+/// What a connection may hold in memory unread: little for a stranger, more for a friend's images.
+pub const STRANGER_WINDOW: u32 = 1024 * 1024;
+const FRIEND_WINDOW: u32 = 8 * 1024 * 1024;
 const CONTROL: u8 = 0;
 const IMAGE: u8 = 1;
 
@@ -62,10 +82,23 @@ pub enum Wire {
 #[derive(Clone)]
 pub struct Peer {
     pub conn: Connection,
-    pub tx: mpsc::UnboundedSender<Wire>,
+    tx: mpsc::Sender<Wire>,
 }
 
 impl Peer {
+    /// Never waits. A friend whose app takes nothing in for this long gets a new connection instead.
+    pub fn send(&self, w: Wire) {
+        if let Err(mpsc::error::TrySendError::Full(_)) = self.tx.try_send(w) {
+            self.conn.close(4u32.into(), b"too much waiting");
+        }
+    }
+    /// Room for more of our own messages. The rest goes out a little later.
+    pub fn has_room(&self) -> bool {
+        self.tx.capacity() > FOR_ANSWERS
+    }
+    pub fn is_friend_now(&self) {
+        self.conn.set_receive_window(FRIEND_WINDOW.into());
+    }
     /// True for a direct path, false for a relay, None while unknown.
     pub fn direct(&self) -> Option<bool> {
         self.conn.paths().iter().find(|p| p.is_selected()).map(|p| p.is_ip())
@@ -80,13 +113,13 @@ async fn write_frame(s: &mut SendStream, w: &impl Serialize) -> Result<()> {
     Ok(())
 }
 
-async fn read_frame<T: for<'a> Deserialize<'a>>(s: &mut RecvStream) -> Result<T> {
+async fn read_frame<T: for<'a> Deserialize<'a>>(s: &mut RecvStream, max: impl FnOnce() -> usize) -> Result<T> {
     let mut len = [0u8; 4];
     s.read_exact(&mut len).await?;
     let len = u32::from_be_bytes(len) as usize;
-    ensure!(len <= MAX_FRAME, "message is too large");
+    ensure!(len <= max(), "message is too large");
     let mut b = vec![0; len];
-    s.read_exact(&mut b).await?;
+    tokio::time::timeout(FRAME_FOR, s.read_exact(&mut b)).await??;
     Ok(serde_json::from_slice(&b)?)
 }
 
@@ -102,13 +135,17 @@ pub async fn send_image(conn: &Connection, m: &WireMsg, bytes: &[u8]) -> Result<
 /// Runs until the connection closes.
 pub async fn run(inner: Arc<Inner>, conn: Connection) {
     let id = conn.remote_id().to_string();
-    let (tx, mut rx) = mpsc::unbounded_channel::<Wire>();
-    let peer = Peer { conn: conn.clone(), tx: tx.clone() };
+    let Some(_place) = inner.take_place(&id) else { return conn.close(5u32.into(), b"busy") };
+    let (tx, mut rx) = mpsc::channel::<Wire>(QUEUE);
+    let peer = Peer { conn: conn.clone(), tx };
 
     // Someone who never got an invite learns nothing about us, not even our name.
     let known = matches!(inner.friend(&id), Ok(Some(f)) if f.state != FriendState::Blocked);
     if known && let Ok(h) = inner.hello(&id) {
-        let _ = tx.send(h);
+        peer.send(h);
+    }
+    if inner.is_friend(&id) {
+        peer.is_friend_now();
     }
     let writer = {
         let conn = conn.clone();
@@ -139,15 +176,19 @@ pub async fn run(inner: Arc<Inner>, conn: Connection) {
         })
     };
 
+    let has_control = Arc::new(AtomicBool::new(false));
     while let Ok(mut s) = conn.accept_uni().await {
-        let (inner, peer, id, greeted) = (inner.clone(), peer.clone(), id.clone(), greeted.clone());
+        let (inner, peer, id, greeted, has_control) = (inner.clone(), peer.clone(), id.clone(), greeted.clone(), has_control.clone());
         tokio::spawn(async move {
             let r: Result<()> = async {
                 let mut kind = [0u8; 1];
-                s.read_exact(&mut kind).await?;
+                tokio::time::timeout(FRAME_FOR, s.read_exact(&mut kind)).await??;
+                ensure!(kind[0] != CONTROL || !has_control.swap(true, Ordering::Relaxed), "one is enough");
                 match kind[0] {
                     CONTROL => loop {
-                        let w = read_frame::<Wire>(&mut s).await?;
+                        // Read on only when there is room for the answer.
+                        drop(tokio::time::timeout(FRAME_FOR, peer.tx.reserve()).await??);
+                        let w = read_frame::<Wire>(&mut s, || if inner.is_friend(&id) { MAX_FRAME } else { MAX_FIRST_FRAME }).await?;
                         let hello = matches!(w, Wire::Hello { .. });
                         inner.on_wire(&id, &peer, w)?;
                         if hello {
@@ -156,9 +197,9 @@ pub async fn run(inner: Arc<Inner>, conn: Connection) {
                     },
                     IMAGE => {
                         ensure!(inner.is_friend(&id), "not a friend");
-                        let m: WireMsg = read_frame(&mut s).await?;
+                        let m: WireMsg = read_frame(&mut s, || MAX_FRAME).await?;
                         ensure!(m.image.is_some(), "image details are missing");
-                        let bytes = s.read_to_end(MAX_IMAGE).await?;
+                        let bytes = tokio::time::timeout(IMAGE_FOR, s.read_to_end(MAX_IMAGE)).await??;
                         inner.on_message(&id, &peer, m, Some(bytes))
                     }
                     _ => bail!("unknown stream"),
@@ -188,6 +229,8 @@ pub fn valid_image(info: &ImageInfo, bytes: &[u8]) -> bool {
     bytes.starts_with(magic) && bytes.len() <= MAX_IMAGE && info.name.len() <= 300
 }
 
+/// A message can wait this long, in milliseconds, for both friends to be online and still keep its own date.
+const LATEST_ARRIVAL: i64 = 30 * 24 * 60 * 60 * 1000;
 pub const MAX_REACTIONS: usize = 8;
 
 /// A reaction is one emoji and never words.
@@ -228,6 +271,14 @@ impl Inner {
             Wire::ReactAck { msg, rev } => self.store().reaction_sent(id, &msg, rev),
             Wire::Signal { call, kind, mut data } => {
                 if self.is_friend(id) {
+                    ensure!(call.len() <= 64 && matches!(kind.as_str(), "offer" | "answer" | "end"), "not a call");
+                    if kind == "offer" {
+                        ensure!(data["sdp"].is_string(), "not a call");
+                        if !self.may_ring(id) {
+                            peer.send(Wire::Signal { call, kind: "end".into(), data: json!({"reason": "busy"}) });
+                            return Ok(());
+                        }
+                    }
                     // Our call engine would knock on every address in here, and so show them ours.
                     if self.hidden() {
                         hide::call_addresses(&mut data);
@@ -243,7 +294,7 @@ impl Inner {
         if !self.is_friend(id) {
             return Ok(());
         }
-        ensure!(r.emoji.len() <= MAX_REACTIONS && r.emoji.iter().all(|e| is_emoji(e)), "not a reaction");
+        ensure!(r.msg.len() <= 64 && r.emoji.len() <= MAX_REACTIONS && r.emoji.iter().all(|e| is_emoji(e)), "not a reaction");
         let ack = Wire::ReactAck { msg: r.msg.clone(), rev: r.rev };
         let changed = {
             let s = self.store();
@@ -251,7 +302,7 @@ impl Inner {
             let known = s.message(id, &r.msg)?.is_some_and(|m| m.body.author != Author::Note && m.state != MsgState::Approval);
             known && s.set_reaction(id, false, &r)?
         };
-        let _ = peer.tx.send(ack);
+        peer.send(ack);
         if changed {
             self.emit(json!({"type": "messages", "peer": id}));
         }
@@ -266,8 +317,13 @@ impl Inner {
             ensure!(image.as_deref().is_some_and(|b| valid_image(info, b)), "not a supported image");
         }
         let ack = Wire::Ack { id: m.id.clone() };
+        let (mut text, mut image) = (m.text, image);
+        let info = m.image.and_then(|i| checks::picture(i, image.as_deref()?));
+        if info.is_none() && image.take().is_some() && text.trim().is_empty() {
+            text = "(An image that can't be opened)".into();
+        }
         if m.ai.is_some() && f.mute_ai {
-            let _ = peer.tx.send(ack);
+            peer.send(ack);
             return Ok(());
         }
         let ai = m.ai.map(checked_label).transpose()?;
@@ -277,23 +333,25 @@ impl Inner {
             Some(to) => self.ais()?.into_iter().map(|a| a.label).find(|a| a.id == to),
             None => None,
         };
+        // Their clock dates it, but not before what they already sent, so nobody can slip words into the past.
+        let earliest = self.store().last_from(id)?.unwrap_or(i64::MIN).max(now() - LATEST_ARRIVAL);
         let msg = Message {
             peer: id.into(),
             id: m.id,
-            ts: m.ts.min(now()),
+            ts: m.ts.max(earliest).min(now()),
             out: false,
             state: MsgState::Unread,
             body: Body {
                 author: if ai.is_some() { Author::Ai } else { Author::Person },
-                text: m.text,
-                image: m.image,
+                text,
+                image: info,
                 ai,
                 to_ai,
                 reply_to: m.reply_to,
             },
         };
         let new = self.store().add_message(&msg, image.as_deref())?;
-        let _ = peer.tx.send(ack);
+        peer.send(ack);
         if new {
             self.emit(json!({"type": "messages", "peer": id, "incoming": msg, "from": f.profile.name}));
         }

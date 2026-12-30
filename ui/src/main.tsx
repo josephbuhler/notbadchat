@@ -43,7 +43,7 @@ function Search({ friends, onOpen }: { friends: Friend[]; onOpen: (id: string) =
         <div className="hits">
           {hits.map((m) => (
             <button key={m.peer + m.id} className="person here" style={colorOf(m.peer)} onClick={() => { onOpen(m.peer); setQ(""); }}>
-              <span><b>{name(m.peer)}</b><small>{m.out ? (m.ai ? `${m.ai.name}: ` : "You: ") : ""}{m.text}</small></span>
+              <span><b>{name(m.peer)}</b><small>{m.ai?.name ?? (m.out ? "You" : name(m.peer))}: {m.text}</small></span>
             </button>
           ))}
           {!hits.length && <p className="hint">No messages found.</p>}
@@ -87,7 +87,7 @@ function Main({ me, reload }: { me: Profile; reload: () => void }) {
           {requests.map((r) => (
             <div className="request" key={r.id} style={colorOf(r.id)}>
               <b>{r.name} wants to be friends</b>
-              <small>They say their email is {r.email}. Accept only if you sent them your link.</small>
+              <small>{r.email ? `They say their email is ${r.email}.` : "They gave no real email."} Accept only if you sent them your link.</small>
               <div className="row">
                 <button className="main" onClick={() => void call("accept_friend", { id: r.id }).then(() => setCurrent(r.id))}><Check />Accept</button>
                 <button onClick={() => void call("remove_friend", { id: r.id })}><X />Decline</button>
@@ -134,8 +134,11 @@ function App() {
   useEffect(() => void load(), [load]);
   if (error) return <main className="setup"><div className="card stack"><Fail text={error} /></div></main>;
   if (!state) return null;
-  return state.ready && state.me ? <Main me={state.me} reload={load} /> : <Setup onDone={load} />;
+  return state.ready && state.me ? <Main me={state.me} reload={load} /> : <Setup onDone={load} locked={state.locked} />;
 }
+
+// A file or link dropped beside the chat must not open in place of the app.
+for (const e of ["dragover", "drop"]) addEventListener(e, (x) => x.preventDefault());
 
 const at = new URLSearchParams(location.search), popup = at.get("popup");
 if (popup) document.documentElement.classList.add("popup");

@@ -11,6 +11,8 @@ const cache = new Map<string, string>();
 
 // The space is held before the image loads, so the chat never jumps.
 const pictureWidth = ({ w, h }: ImageInfo) => Math.max(160, Math.min(360, w || 360, (320 * (w || 1)) / (h || 1)));
+// A very long picture is cut off here and whole when opened.
+const pictureShape = ({ w, h }: ImageInfo) => Math.max(0.25, Math.min(10, (w || 1) / (h || 1)));
 
 function Picture({ m, onOpen }: { m: Message; onOpen: (url: string, name: string) => void }) {
   const key = `${m.peer}/${m.id}`;
@@ -29,9 +31,9 @@ function Picture({ m, onOpen }: { m: Message; onOpen: (url: string, name: string
     );
     return () => { live = false; };
   }, [key]);
-  const { w, h, name } = m.image!;
+  const { name } = m.image!;
   return (
-    <button className="picture" style={{ aspectRatio: `${w || 1} / ${h || 1}` }} onClick={() => url && onOpen(url, name)} aria-label={`Open ${name}`}>
+    <button className="picture" style={{ aspectRatio: pictureShape(m.image!) }} onClick={() => url && onOpen(url, name)} aria-label={`Open ${name}`}>
       {url ? <img src={url} alt={name} /> : gone ? "Image not available" : ""}
     </button>
   );
@@ -56,11 +58,25 @@ const words = (m: Message) => m.text || "Image";
 const quoteClass = (m: Message) => `quote ${m.ai ? "by-ai" : m.out ? "by-me" : "by-them"}`;
 const quoteStyle = (m: Message) => (m.ai ? aiColor(m.ai) : undefined);
 
+/** Approving an AI's message. The buttons wait a moment, so a click meant for something else can't land on them. */
+function Approve({ act }: { act: (cmd: string) => void }) {
+  const [ready, setReady] = useState(false);
+  useEffect(() => { const t = setTimeout(() => setReady(true), 1000); return () => clearTimeout(t); }, []);
+  return (
+    <div className="row">
+      <button className="main" disabled={!ready} onClick={() => act("approve")}><Check />Send it</button>
+      <button disabled={!ready} onClick={() => act("discard")}><Trash2 />Discard</button>
+    </div>
+  );
+}
+
 interface ItemProps {
+  /** Of the messages waiting for approval, the one to look at now. One at a time, so a new one can't take its place. */
+  turn: boolean;
   m: Message; f: Friend; me: string; prev?: Message; next?: Message; found: boolean;
   onOpen: (u: string, n: string) => void; onReply: (m: Message) => void; onJump: (id: string) => void;
 }
-function Item({ m, f, me, prev, next, found, onOpen, onReply, onJump }: ItemProps) {
+function Item({ turn, m, f, me, prev, next, found, onOpen, onReply, onJump }: ItemProps) {
   const [picking, setPicking] = useState<HTMLElement | null>(null);
   const close = useCallback(() => setPicking(null), []);
   const [error, setError] = useState("");
@@ -102,10 +118,7 @@ function Item({ m, f, me, prev, next, found, onOpen, onReply, onJump }: ItemProp
           )}
           {picking && <EmojiPicker at={picking} chosen={mine} note={f.reacts === false ? `${f.name} will see it after updating NotBadChat.` : undefined} onClose={close} onPick={(e) => { react(e); picking.focus({ preventScroll: true }); close(); }} />}
           {m.state === "approval" ? (
-            <div className="row">
-              <button className="main" onClick={() => void act("approve")}><Check />Send it</button>
-              <button onClick={() => void act("discard")}><Trash2 />Discard</button>
-            </div>
+            turn ? <Approve act={(cmd) => void act(cmd)} /> : <small className="stamp">Waiting for the one above</small>
           ) : last && (
             <small className="stamp">{time(m.ts)}{status && <> · {status}<Mark /></>}</small>
           )}
@@ -261,6 +274,7 @@ export function Chat({ f, me, onInfo }: { f: Friend; me: string; onInfo: () => v
   }, [f.state]);
 
   const last = list?.filter((m) => m.author !== "note").at(-1);
+  const turn = list?.find((m) => m.state === "approval")?.id;
   const canCall = f.online && f.state === "friend" && !inCall;
   return (
     <section className="chat" style={colorOf(f.id)}>
@@ -280,7 +294,7 @@ export function Chat({ f, me, onInfo }: { f: Friend; me: string; onInfo: () => v
           <div className="messages" ref={box} onScroll={(e) => { const b = e.currentTarget; stick.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80; }}>
             {list && list.length >= count && <button className="earlier" onClick={() => { oldHeight.current = box.current!.scrollHeight; setCount(count + 100); }}><ChevronUp />Show earlier messages</button>}
             {list?.length === 0 && <p className="hint big">Say hello to {f.name}.</p>}
-            {list?.map((m, i) => <Item key={m.id} m={m} f={f} me={me} prev={list[i - 1]} next={list[i + 1]} found={found === m.id} onReply={setReply} onJump={(id) => { if (!jump(id)) setCount((n) => Math.max(n, 500)); }} onOpen={(url, name) => setOpen({ url, name })} />)}
+            {list?.map((m, i) => <Item key={m.id} turn={m.id === turn} m={m} f={f} me={me} prev={list[i - 1]} next={list[i + 1]} found={found === m.id} onReply={setReply} onJump={(id) => { if (!jump(id)) setCount((n) => Math.max(n, 500)); }} onOpen={(url, name) => setOpen({ url, name })} />)}
             <Fail text={error} />
           </div>
           <Composer key={f.id} f={f} answer={last && !last.out && last.ai ? last : undefined} reply={reply} onReplyDone={() => setReply(undefined)} />

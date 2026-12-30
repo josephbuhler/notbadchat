@@ -18,3 +18,13 @@ tokio = { version = "1", features = ["full"] }
 [profile.release]
 strip = true
 lto = "thin"
+
+# Too slow to test with otherwise.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+[profile.dev.package.chacha20]
+opt-level = 3
+[profile.dev.package.poly1305]
+opt-level = 3

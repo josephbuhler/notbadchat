@@ -2,6 +2,7 @@ import { Archive, Ban, Check, Copy, Download, EyeOff, Info, Link, Monitor, Moon,
 import { useEffect, useState } from "react";
 import { call, cliPath, errorText, type Ai, type Friend, type Half, type Profile, type State } from "./api";
 import { useCall } from "./call";
+import { dropCall } from "./call";
 import { aiColor, colorOf } from "./color";
 import { Avatar, AiChoice, AiIcon, Dialog, Fail, Title } from "./parts";
 import { setMode, useMode, type Mode } from "./theme";
@@ -183,7 +184,7 @@ export function FriendInfo({ f, onClose, onGone }: { f: Friend; onClose: () => v
           <>
             <p>{sure === "remove_friend" ? `Remove ${f.name} and delete this chat from your computer?` : `Block ${f.name}? They can't message or call you. Your chat stays here.`}</p>
             <div className="row">
-              <button className="danger" onClick={() => void call(sure, { id: f.id }).then(onGone)}>{sure === "remove_friend" ? <UserMinus /> : <Ban />}{sure === "remove_friend" ? "Remove and delete" : "Block"}</button>
+              <button className="danger" onClick={() => { dropCall(f.id); void call(sure, { id: f.id }).then(onGone); }}>{sure === "remove_friend" ? <UserMinus /> : <Ban />}{sure === "remove_friend" ? "Remove and delete" : "Block"}</button>
               <button onClick={() => setSure("")}><X />Cancel</button>
             </div>
           </>

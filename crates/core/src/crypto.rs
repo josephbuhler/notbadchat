@@ -35,9 +35,11 @@ pub fn open(key: &Key, aad: &str, sealed: &[u8]) -> Result<Vec<u8>> {
         .map_err(|_| anyhow!("could not unlock this data"))
 }
 
-pub fn key_from_passphrase(passphrase: &str, salt: &[u8]) -> Result<Key> {
+/// `strong` takes 256 MB and most of a second, so guessing is slow. Only the first kind of backup lacks it.
+pub fn key_from_passphrase(passphrase: &str, salt: &[u8], strong: bool) -> Result<Key> {
     let mut key = [0u8; 32];
-    argon2::Argon2::default()
+    let cost = if strong { argon2::Params::new(256 * 1024, 3, 1, None).map_err(|e| anyhow!("{e}"))? } else { Default::default() };
+    argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, cost)
         .hash_password_into(passphrase.as_bytes(), salt, &mut key)
         .map_err(|e| anyhow!("{e}"))?;
     Ok(key)

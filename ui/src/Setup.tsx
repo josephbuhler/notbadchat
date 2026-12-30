@@ -29,17 +29,18 @@ export function ProfileForm({ start, button, onSave, onEdit }: { onEdit?: (p: Pr
         </label>
       </div>
       <input aria-label="Your name" placeholder="Your name" value={p.name} maxLength={60} autoComplete="name" onChange={(e) => setP({ ...p, name: e.target.value })} />
-      <input aria-label="Your email" placeholder="Your email" type="email" value={p.email} maxLength={200} autoComplete="email" onChange={(e) => setP({ ...p, email: e.target.value })} />
+      <input aria-label="Your email" placeholder="Your email" type="email" value={p.email} maxLength={100} autoComplete="email" onChange={(e) => setP({ ...p, email: e.target.value })} />
       <Fail text={error} />
       <button className="main" disabled={busy || !p.name.trim() || !p.email.trim()}><Check />{button}</button>
     </form>
   );
 }
 
-export function Setup({ onDone }: { onDone: () => void }) {
+/** `locked` says why the history on this computer does not open. Then only a backup helps, and starting new is not offered. */
+export function Setup({ onDone, locked }: { onDone: () => void; locked: string | null }) {
   const [me, setMe] = useState<Profile>({ name: "", email: "", avatar: "" });
   const [color] = useState(anyColor);
-  const [restoring, setRestoring] = useState(false);
+  const [restoring, setRestoring] = useState(!!locked);
   const [file, setFile] = useState<File | null>(null);
   const [pass, setPass] = useState("");
   const [error, setError] = useState("");
@@ -59,12 +60,13 @@ export function Setup({ onDone }: { onDone: () => void }) {
         <Brand />
         {restoring ? (
           <form className="stack" onSubmit={restore}>
+            {locked && <Fail text={locked} />}
             <p>Bring back your friends and history. Use one computer at a time for the same account.</p>
             <label className="button"><FileUp />{file ? file.name : "Choose the backup file"}<input type="file" hidden onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>
             <input type="password" aria-label="Backup password" placeholder="Backup password" value={pass} onChange={(e) => setPass(e.target.value)} />
             <Fail text={error} />
             <button className="main" disabled={busy || !file || !pass}><RotateCcw />{busy ? "Restoring" : "Restore"}</button>
-            <button type="button" onClick={() => setRestoring(false)}><ArrowLeft />Back</button>
+            {!locked && <button type="button" onClick={() => setRestoring(false)}><ArrowLeft />Back</button>}
           </form>
         ) : (
           <>

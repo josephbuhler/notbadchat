@@ -103,6 +103,20 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+/// The app's own page, which is the only one its windows may show.
+fn is_home(url: &tauri::Url) -> bool {
+    let dev = cfg!(debug_assertions) && url.host_str() == Some("localhost") && url.port() == Some(5173);
+    dev || match url.scheme() {
+        "tauri" => url.host_str() == Some("localhost"),
+        "http" | "https" => url.host_str() == Some("tauri.localhost") && url.port().is_none(),
+        _ => url.as_str() == "about:blank",
+    }
+}
+
+fn stay_home() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    tauri::plugin::Builder::new("stay-home").on_navigation(|_, url| is_home(url)).build()
+}
+
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
@@ -110,7 +124,8 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(update::Ready::default())
         .manage(ring::Ring::default())
-        // Only NotBadChat's own page runs in this window, so calls do not need a second question.
+        .plugin(stay_home())
+        // Only NotBadChat's own page runs in this window, see `stay_home`, so calls do not need a second question.
         .on_permission_request(|_, kind| match kind {
             PermissionKind::Camera | PermissionKind::Microphone => PermissionResponse::Allow,
             _ => PermissionResponse::Default,
@@ -177,4 +192,18 @@ fn main() {
         RunEvent::Reopen { .. } => show(app),
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_home;
+
+    #[test]
+    fn only_the_apps_own_page_may_open() {
+        let ok = |u: &str| is_home(&u.parse().unwrap());
+        assert!(ok("tauri://localhost/index.html?popup=ring") && ok("http://tauri.localhost/") && ok("https://tauri.localhost/index.html"));
+        for u in ["https://example.com/", "http://tauri.localhost.example.com/", "http://tauri.localhost:81/", "file:///tmp/a.html", "data:text/html,x", "http://localhost/", "tauri://example.com/"] {
+            assert!(!ok(u), "{u}");
+        }
+    }
 }

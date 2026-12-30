@@ -16,7 +16,7 @@
       { "title": "NotBadChat", "width": 1040, "height": 720, "minWidth": 640, "minHeight": 480, "dragDropEnabled": false, "titleBarStyle": "Overlay", "hiddenTitle": true, "trafficLightPosition": { "x": 14, "y": 22 }, "backgroundThrottling": "disabled" }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
     }
   },
   "plugins": {
@@ -45,6 +45,6 @@
         "applicationFolderPosition": { "x": 512, "y": 384 }
       }
     },
-    "windows": { "nsis": { "installMode": "currentUser", "installerIcon": "icons/icon.ico", "template": "installer/installer.nsi" } }
+    "windows": { "webviewInstallMode": { "type": "embedBootstrapper" }, "nsis": { "installMode": "currentUser", "installerIcon": "icons/icon.ico", "template": "installer/installer.nsi" } }
   }
 }

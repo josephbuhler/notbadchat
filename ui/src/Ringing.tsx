@@ -9,11 +9,14 @@ import { Avatar } from "./parts";
 
 /** A call that rings: who it is, and the two answers. */
 function Card({ f, video, size, onAnswer }: { f: Who; video: boolean; size: number; onAnswer: (yes: boolean) => void }) {
+  // It can appear right under the pointer, so a click already on its way must not turn the camera on.
+  const [ready, setReady] = useState(false);
+  useEffect(() => { const t = setTimeout(() => setReady(true), 500); return () => clearTimeout(t); }, []);
   return (
     <div className="ringing" style={colorOf(f.id)} role="alertdialog" aria-label={`${f.name} is calling`}>
       <div className="row"><Avatar who={f} size={size} /><span className="grow"><b>{f.name}</b><small>Incoming {video ? "video" : "voice"} call</small></span></div>
       <div className="row">
-        <button className="main" onClick={() => onAnswer(true)}>{video ? <Video /> : <Phone />}Answer</button>
+        <button className="main" disabled={!ready} onClick={() => onAnswer(true)}>{video ? <Video /> : <Phone />}Answer</button>
         <button className="danger" onClick={() => onAnswer(false)}><PhoneOff />Decline</button>
       </div>
     </div>

@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use std::{path::Path, process::Command, time::Duration};
 
 async fn node(dir: &Path) -> Node {
-    Node::open(Options { dir: dir.into(), local_only: true, network: None }).await.unwrap()
+    Node::open(Options { dir: dir.into(), local_only: true, ..Default::default() }).await.unwrap()
 }
 async fn person(dir: &Path, name: &str) -> Node {
     let n = node(dir).await;
@@ -403,18 +403,17 @@ async fn both_friends_see_the_same_safety_number() {
     assert_eq!(back["verified"], false);
 }
 
-static RELAY: std::sync::OnceLock<iroh::RelayMap> = std::sync::OnceLock::new();
+fn any_certificate(b: iroh::endpoint::Builder) -> iroh::endpoint::Builder {
+    b.ca_tls_config(iroh::tls::CaTlsConfig::insecure_skip_verify())
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hidden_address_reaches_nobody() {
-    use iroh::{RelayMode, tls::CaTlsConfig};
+    use iroh::RelayMode;
     let (map, _, _relay) = iroh::test_utils::run_relay_server().await.unwrap();
-    RELAY.set(map).unwrap();
     let open = async |dir: &Path| {
-        let network = |b: iroh::endpoint::Builder| {
-            b.relay_mode(RelayMode::Custom(RELAY.get().unwrap().clone())).ca_tls_config(CaTlsConfig::insecure_skip_verify())
-        };
-        Node::open(Options { dir: dir.into(), local_only: true, network: Some(network) }).await.unwrap()
+        let relays = Some(RelayMode::Custom(map.clone()));
+        Node::open(Options { dir: dir.into(), local_only: true, network: Some(any_certificate), relays }).await.unwrap()
     };
     let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (a, b) = (open(da.path()).await, open(db.path()).await);

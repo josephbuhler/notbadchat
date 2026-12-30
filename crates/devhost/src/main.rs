@@ -25,7 +25,8 @@ async fn main() -> Result<()> {
         println!("{url}");
         return Ok(std::future::pending().await);
     }
-    let node = Node::open(Options { dir: a[2].clone().into(), local_only: std::env::var_os("NOTBADCHAT_ONLINE").is_none(), network: Some(with_relay) }).await?;
+    let relay = std::env::var("TEST_RELAY").ok().and_then(|url| url.parse().ok());
+    let node = Node::open(Options { dir: a[2].clone().into(), local_only: std::env::var_os("NOTBADCHAT_ONLINE").is_none(), network: relay.is_some().then_some(any_certificate), relays: relay.map(|url| RelayMode::custom([url])) }).await?;
     let app = Router::new()
         .route("/api", post(api))
         .route("/events", get(events))
@@ -37,11 +38,8 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-fn with_relay(b: Builder) -> Builder {
-    match std::env::var("TEST_RELAY").ok().and_then(|url| url.parse().ok()) {
-        Some(url) => b.relay_mode(RelayMode::custom([url])).ca_tls_config(CaTlsConfig::insecure_skip_verify()),
-        None => b,
-    }
+fn any_certificate(b: Builder) -> Builder {
+    b.ca_tls_config(CaTlsConfig::insecure_skip_verify())
 }
 
 async fn api(State(App(node, _)): State<App>, Json(b): Json<Value>) -> Json<Value> {

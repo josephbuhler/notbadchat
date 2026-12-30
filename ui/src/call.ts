@@ -247,6 +247,9 @@ export function endCall() {
   finish("", v.since ? lasted(v) : v.phase === "ringing" ? `You declined a ${kindName(v)}` : `You cancelled a ${kindName(v)}`);
 }
 
+/** For a friend who was just blocked or removed. They are told nothing more. */
+export const dropCall = (peer: string) => { if (view?.peer === peer) { clean(); set(null); } };
+
 export function toggle(what: "muted" | "cameraOff") {
   if (!view?.local) return;
   const off = !view[what];
@@ -291,7 +294,7 @@ export async function onSignal(e: Extract<AppEvent, { type: "signal" }>) {
       declined: ["Call declined", `${v.video ? "Video" : "Voice"} call, declined`],
       busy: ["They are on another call", `${v.video ? "Video" : "Voice"} call, busy`],
     };
-    const [a, b] = why[e.data?.reason] ?? ["The call could not connect", `The ${kindName(v)} could not connect`];
+    const [a, b] = (Object.hasOwn(why, String(e.data?.reason)) ? why[e.data.reason] : null) ?? ["The call could not connect", `The ${kindName(v)} could not connect`];
     finish(a, b);
   }
 }

@@ -1,6 +1,6 @@
 //! Local history. Names, messages and images are encrypted before they reach SQLite.
 use crate::crypto::{self, Key};
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{collections::HashMap, path::Path};
@@ -183,8 +183,11 @@ type Row = (String, String, i64, bool, String, Vec<u8>);
 impl Store {
     pub fn open(path: &Path, key: Key) -> Result<Self> {
         let db = Connection::open(path)?;
+        // We never make these. In a changed backup they could undo a block or alter a message.
+        let odd: i64 = db.query_row("SELECT count(*) FROM sqlite_master WHERE type IN ('trigger', 'view')", [], |r| r.get(0))?;
+        ensure!(odd == 0, "This history was changed by something other than NotBadChat");
         db.execute_batch(
-            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA secure_delete=ON;
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA secure_delete=ON; PRAGMA trusted_schema=OFF;
              CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v BLOB NOT NULL);
              CREATE TABLE IF NOT EXISTS friends(id TEXT PRIMARY KEY, v BLOB NOT NULL);
              CREATE TABLE IF NOT EXISTS messages(
@@ -238,9 +241,13 @@ impl Store {
         Ok(())
     }
     pub fn delete_friend(&self, id: &str) -> Result<()> {
+        let tx = self.db.unchecked_transaction()?;
         for t in ["DELETE FROM friends WHERE id=?", "DELETE FROM messages WHERE peer=?", "DELETE FROM images WHERE peer=?", "DELETE FROM reactions WHERE peer=?"] {
-            self.db.execute(t, [id])?;
+            tx.execute(t, [id])?;
         }
+        tx.commit()?;
+        // Otherwise a copy stays in the file next to the database.
+        let _ = self.db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
         Ok(())
     }
 
@@ -282,6 +289,10 @@ impl Store {
         )?;
         v.reverse();
         Ok(v)
+    }
+    /// When this friend's newest message was written.
+    pub fn last_from(&self, peer: &str) -> Result<Option<i64>> {
+        Ok(self.db.query_row("SELECT max(ts) FROM messages WHERE peer=? AND out=0", [peer], |r| r.get(0))?)
     }
     pub fn message(&self, peer: &str, id: &str) -> Result<Option<Message>> {
         Ok(self.message_rows("SELECT * FROM messages WHERE peer=? AND id=?", params![peer, id])?.pop())

@@ -1,13 +1,19 @@
 //! One person's NotBadChat: identity, friends, delivery, and the commands the window calls.
 use crate::{
+    checks::{self, clean},
     crypto, hide,
-    net::{self, ALPN, MAX_IMAGE, MAX_REACTIONS, MAX_TEXT, Peer, Wire, WireMsg},
+    net::{self, ALPN, MAX_STRANGERS, STRANGER_WINDOW, MAX_IMAGE, MAX_REACTIONS, MAX_TEXT, Peer, Wire, WireMsg},
     store::{Ai, AiLabel, AiSend, Author, Body, Friend, FriendState, ImageInfo, Message, MsgState, Profile, Reaction, Store},
+    relays,
     tunnel::Tunnel,
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::{Engine, engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD as B64URL}};
-use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey, endpoint::{Builder, Connection, PortmapperConfig, presets}};
+use iroh::{
+    Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey,
+    address_lookup::{DnsAddressLookup, PkarrPublisher, PkarrResolver},
+    endpoint::{Builder, Connection, PortmapperConfig, QuicTransportConfig, default_relay_mode, presets},
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
@@ -19,7 +25,16 @@ use std::{
 use tokio::sync::broadcast;
 
 const DB: &str = "notbadchat.db";
-const BACKUP_MAGIC: &[u8] = b"NOTBADCHAT-BACKUP-1";
+/// The whole backup is locked. The first kind locked only the key and the words, so times and senders could be changed.
+const BACKUP_MAGIC: &[u8] = b"NOTBADCHAT-BACKUP-2";
+const OLD_BACKUP_MAGIC: &[u8] = b"NOTBADCHAT-BACKUP-1";
+/// Friend requests that may wait at once, and messages of one AI to one friend that may wait for approval.
+const MAX_REQUESTS: usize = 20;
+/// Connections that have not said who they are yet.
+const MAX_GREETING: usize = 64;
+const MAX_APPROVALS: usize = 5;
+/// Calls from one friend that may ring within half a minute.
+const MAX_RINGS: usize = 3;
 const LINK: &str = "notbadchat://add/";
 
 pub fn now() -> i64 {
@@ -39,11 +54,15 @@ pub struct Options {
     pub local_only: bool,
     /// Tests only: a last change to the network, such as a relay on this computer.
     pub network: Option<fn(Builder) -> Builder>,
+    /// Tests only: the relays to use.
+    pub relays: Option<RelayMode>,
 }
 
 pub struct Inner {
     pub opts: Options,
     store: Mutex<Option<Store>>,
+    /// Why the history that is here can't be opened. Only a backup helps then.
+    locked: Mutex<Option<&'static str>>,
     endpoint: Mutex<Option<Endpoint>>,
     /// Held while the network is replaced, so two changes never overlap.
     switching: tokio::sync::Mutex<()>,
@@ -54,7 +73,35 @@ pub struct Inner {
     sending: Mutex<HashMap<(String, String), (usize, Instant)>>,
     dials: Mutex<HashMap<String, (u32, Instant)>>,
     tunnel: Mutex<Option<Tunnel>>,
+    /// Open connections: how many each person has, and room for people who are not friends.
+    places: Mutex<HashMap<String, usize>>,
+    strangers: Arc<tokio::sync::Semaphore>,
+    rings: Mutex<HashMap<String, Vec<Instant>>>,
     events: broadcast::Sender<Value>,
+}
+
+impl Options {
+    fn relay_mode(&self) -> RelayMode {
+        self.relays.clone().unwrap_or(if self.local_only { RelayMode::Disabled } else { default_relay_mode() })
+    }
+}
+
+/// Held while a connection is open.
+pub struct Place {
+    inner: Arc<Inner>,
+    id: String,
+    _stranger: Option<tokio::sync::OwnedSemaphorePermit>,
+}
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut p = lock(&self.inner.places);
+        if let Some(n) = p.get_mut(&self.id) {
+            *n -= 1;
+            if *n == 0 {
+                p.remove(&self.id);
+            }
+        }
+    }
 }
 
 /// A usable reference to the open store.
@@ -86,15 +133,6 @@ fn arg<T: DeserializeOwned>(a: &Value, k: &str) -> Result<T> {
     serde_json::from_value(a.get(k).cloned().unwrap_or(Value::Null)).with_context(|| format!("missing or wrong \"{k}\""))
 }
 
-/// Turns line breaks, terminal codes and text-direction tricks into spaces, so one person's text cannot
-/// pass for another line or another name.
-pub fn clean(s: &str) -> String {
-    let bad = |c: char| {
-        c.is_control() || matches!(c, '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
-    };
-    s.replace(bad, " ")
-}
-
 pub fn check_ai_name(name: &str) -> Result<String> {
     let name = clean(name).trim().to_string();
     ensure!(!name.is_empty() && name.chars().count() <= 24, "Give the AI a name of up to 24 letters");
@@ -116,12 +154,12 @@ fn new_ai(name: String, others: &[Ai]) -> Ai {
     Ai { label: AiLabel { id: B64URL.encode(crypto::random::<9>()), name, color }, key }
 }
 
+/// The person's own profile, with a reason when something is wrong.
 fn check_profile(p: &Profile) -> Result<Profile> {
-    let p = Profile { name: clean(&p.name).trim().into(), email: clean(&p.email).trim().into(), avatar: p.avatar.clone() };
-    ensure!(!p.name.is_empty() && p.name.chars().count() <= 60, "Enter a name of up to 60 letters");
-    ensure!(p.email.len() <= 200 && p.email.split_once('@').is_some_and(|(a, b)| !a.is_empty() && b.contains('.')), "Enter an email address");
-    ensure!(p.avatar.is_empty() || (p.avatar.starts_with("data:image/") && p.avatar.len() <= 200_000), "That photo is too large");
-    Ok(p)
+    let name = checks::name(&p.name).context("Enter a name of up to 60 letters")?;
+    let email = checks::email(&p.email).context("Enter an email address")?;
+    ensure!(checks::photo(&p.avatar), "Choose another photo. That one can't be used");
+    Ok(Profile { name, email, avatar: p.avatar.clone() })
 }
 
 impl Inner {
@@ -136,6 +174,34 @@ impl Inner {
     }
     pub fn is_friend(&self, id: &str) -> bool {
         matches!(self.friend(id), Ok(Some(f)) if f.state == FriendState::Friend)
+    }
+    /// None when this person, or all strangers together, have too many connections open.
+    pub fn take_place(self: &Arc<Self>, id: &str) -> Option<Place> {
+        let known = matches!(self.friend(id), Ok(Some(f)) if matches!(f.state, FriendState::Friend | FriendState::PendingOut));
+        let _stranger = if known { None } else { Some(self.strangers.clone().try_acquire_owned().ok()?) };
+        let mut p = lock(&self.places);
+        let n = p.entry(id.into()).or_default();
+        if *n >= net::MAX_EACH {
+            return None;
+        }
+        *n += 1;
+        drop(p);
+        Some(Place { inner: self.clone(), id: id.into(), _stranger })
+    }
+    /// False when this friend's calls come so fast that nobody could do anything else.
+    pub fn may_ring(&self, id: &str) -> bool {
+        let mut r = lock(&self.rings);
+        let v = r.entry(id.into()).or_default();
+        v.retain(|t| t.elapsed() < Duration::from_secs(30));
+        let ok = v.len() < MAX_RINGS;
+        if ok {
+            v.push(Instant::now());
+        }
+        ok
+    }
+    /// The addresses of this friend we are willing to contact.
+    fn usable(&self, a: EndpointAddr) -> EndpointAddr {
+        relays::usable(a, &self.opts.relay_mode().relay_map(), !self.hidden(), self.opts.local_only)
     }
     fn need(&self, id: &str) -> Result<Friend> {
         self.friend(id)?.context("That friend is not in your list")
@@ -221,7 +287,7 @@ impl Inner {
         // Someone who has not accepted us yet sends only a name. Keep what we have.
         let profile = match &known {
             Some(f) if !accepted && profile.email.is_empty() => f.profile.clone(),
-            _ => check_profile(&profile)?,
+            _ => checks::theirs(&profile).context("no name")?,
         };
         let mut f = known.unwrap_or_else(|| Friend { id: id.into(), ..Default::default() });
         // A friend can rename themselves at any time, so leave a trace in the chat.
@@ -234,19 +300,32 @@ impl Inner {
             Some(FriendState::Blocked) => bail!("blocked"),
             Some(FriendState::PendingOut) if accepted || holds_invite => FriendState::Friend,
             Some(s) => s,
-            None if holds_invite => FriendState::PendingIn,
+            None if holds_invite => {
+                let waiting = self.store().friends()?.iter().filter(|f| f.state == FriendState::PendingIn).count();
+                ensure!(waiting < MAX_REQUESTS, "too many requests");
+                FriendState::PendingIn
+            }
             None => bail!("not invited"),
         };
         f.profile = profile;
+        if f.state == FriendState::PendingIn {
+            // Not shown yet. It comes again once we accept.
+            f.profile.avatar.clear();
+        }
         f.ai_muted_by_them = mute_ai;
         f.reacts = Some(reacts);
-        // Only keep an address that belongs to this very friend.
-        if let Some(a) = addr
-            && serde_json::from_value::<EndpointAddr>(a.clone()).is_ok_and(|e| e.id == peer.conn.remote_id())
+        // Only keep an address that belongs to this very friend, and only what we would use of it.
+        if f.state == FriendState::Friend
+            && let Some(a) = addr
+            && let Ok(a) = serde_json::from_value::<EndpointAddr>(a)
+            && a.id == peer.conn.remote_id()
         {
-            f.addr = Some(a);
+            f.addr = Some(serde_json::to_value(self.usable(a))?);
         }
         self.store().save_friend(&f)?;
+        if f.state == FriendState::Friend {
+            peer.is_friend_now();
+        }
         {
             let mut peers = lock(&self.peers);
             let v = peers.entry(id.into()).or_default();
@@ -259,7 +338,7 @@ impl Inner {
         lock(&self.dials).remove(id);
         // A stranger with our invite gets our greeting only now. A new friend learns that we accepted.
         if before.is_none() || before != Some(f.state) {
-            let _ = peer.tx.send(self.hello(id)?);
+            peer.send(self.hello(id)?);
         }
         if before.is_none() {
             self.emit(json!({"type": "request", "peer": id, "from": f.profile.name}));
@@ -299,7 +378,7 @@ impl Inner {
             .collect();
         for (id, p) in peers {
             if let Ok(h) = self.hello(&id) {
-                let _ = p.tx.send(h);
+                p.send(h);
             }
         }
     }
@@ -324,13 +403,23 @@ impl Inner {
         if f.reacts == Some(true) {
             let unsent = self.store().unsent_reactions(id).unwrap_or_default();
             for r in unsent {
+                if !peer.has_room() {
+                    return;
+                }
                 if due(format!("react/{}/{}", r.msg, r.rev)) {
-                    let _ = peer.tx.send(Wire::React { msg: r.msg, rev: r.rev, emoji: r.emoji });
+                    peer.send(Wire::React { msg: r.msg, rev: r.rev, emoji: r.emoji });
                 }
             }
         }
         let Ok(waiting) = self.store().in_state(id, MsgState::Waiting) else { return };
         for m in waiting {
+            // Switched off while this one was waiting.
+            if m.body.ai.as_ref().is_some_and(|a| f.access(a).send == AiSend::Off) {
+                continue;
+            }
+            if !peer.has_room() {
+                return;
+            }
             if !due(m.id.clone()) {
                 continue;
             }
@@ -344,7 +433,7 @@ impl Inner {
                 reply_to: m.body.reply_to,
             };
             if w.image.is_none() {
-                let _ = peer.tx.send(Wire::Msg(w));
+                peer.send(Wire::Msg(w));
                 continue;
             }
             let (inner, peer) = (self.clone(), peer.clone());
@@ -382,11 +471,9 @@ impl Inner {
         let ep = lock(&self.endpoint).clone();
         let Some(ep) = ep else { return };
         let addr = f.addr.and_then(|a| serde_json::from_value::<EndpointAddr>(a).ok()).filter(|a| a.id.to_string() == f.id);
-        let Some(mut addr) = addr.or_else(|| f.id.parse::<EndpointId>().ok().map(EndpointAddr::new)) else { return };
-        if self.hidden() {
-            // Of no use now. With none left, their relay is looked up.
-            addr.addrs.retain(|a| !a.is_ip());
-        }
+        let Some(addr) = addr.or_else(|| f.id.parse::<EndpointId>().ok().map(EndpointAddr::new)) else { return };
+        // With none left, their relay is looked up.
+        let addr = self.usable(addr);
         if let Ok(Ok(conn)) = tokio::time::timeout(Duration::from_secs(20), ep.connect(addr, ALPN)).await {
             net::run(self, conn).await;
         }
@@ -433,6 +520,28 @@ impl Inner {
         Ok(v)
     }
 
+    /// Takes back what an AI has waiting for this friend, after the person changed what it may do.
+    /// When the friend is online, there is nothing waiting that has not left already.
+    fn take_back(&self, id: &str, ai: &str, now: AiSend) -> Result<()> {
+        let online = self.peer(id).is_some();
+        {
+            let s = self.store();
+            let its = |m: &Message| m.body.ai.as_ref().is_some_and(|a| a.id == ai);
+            for m in s.in_state(id, MsgState::Waiting)?.into_iter().filter(|m| !online && its(m)) {
+                match now {
+                    AiSend::Off => s.delete_message(id, &m.id)?,
+                    AiSend::Ask => drop(s.advance(id, &m.id, MsgState::Waiting, MsgState::Approval)?),
+                    AiSend::Send => {}
+                }
+            }
+            for m in s.in_state(id, MsgState::Approval)?.into_iter().filter(|m| now == AiSend::Off && its(m)) {
+                s.delete_message(id, &m.id)?;
+            }
+        }
+        self.emit(json!({"type": "messages", "peer": id}));
+        Ok(())
+    }
+
     fn waiting_view(&self, f: &Friend) -> Result<Value> {
         let peer = self.peer(&f.id);
         let hidden = self.hidden();
@@ -440,7 +549,7 @@ impl Inner {
         let last = s.messages(&f.id, i64::MAX, 1)?.pop();
         Ok(json!({
             "id": f.id, "state": f.state, "name": f.profile.name, "email": f.profile.email,
-            "avatar": f.profile.avatar, "ais": f.ais, "mute_ai": f.mute_ai, "ai_muted_by_them": f.ai_muted_by_them, "reacts": f.reacts,
+            "avatar": if checks::photo(&f.profile.avatar) { &f.profile.avatar } else { "" }, "ais": f.ais, "mute_ai": f.mute_ai, "ai_muted_by_them": f.ai_muted_by_them, "reacts": f.reacts,
             "online": peer.is_some(), "direct": peer.and_then(|p| p.direct()), "hidden": hidden, "verified": f.verified,
             "unread": s.count(&f.id, MsgState::Unread)?,
             "waiting": s.count(&f.id, MsgState::Waiting)?,
@@ -448,6 +557,24 @@ impl Inner {
             "last": last,
         }))
     }
+}
+
+/// The key and the database inside a backup of either kind.
+fn open_backup(data: &[u8], passphrase: &str) -> Result<(crypto::Key, Vec<u8>)> {
+    const DAMAGED: &str = "That backup is damaged";
+    let old = data.starts_with(OLD_BACKUP_MAGIC);
+    let rest = data.strip_prefix(if old { OLD_BACKUP_MAGIC } else { BACKUP_MAGIC }).context("That is not a NotBadChat backup")?;
+    let (salt, rest) = rest.split_at_checked(16).context(DAMAGED)?;
+    let key = crypto::key_from_passphrase(passphrase, salt, !old)?;
+    let open = |place, sealed| crypto::open(&key, place, sealed).map_err(|_| anyhow!("That password does not open this backup"));
+    if old {
+        let (len, rest) = rest.split_at_checked(4).context(DAMAGED)?;
+        let (sealed, db) = rest.split_at_checked(u32::from_be_bytes(len.try_into()?) as usize).context(DAMAGED)?;
+        return Ok((open("backup", sealed)?.try_into().map_err(|_| anyhow!(DAMAGED))?, db.to_vec()));
+    }
+    let all = open("backup 2", rest)?;
+    let (master, db) = all.split_at_checked(32).context(DAMAGED)?;
+    Ok((master.try_into()?, db.to_vec()))
 }
 
 impl Node {
@@ -461,6 +588,7 @@ impl Node {
         }
         let node = Self(Arc::new(Inner {
             store: Mutex::new(None),
+            locked: Mutex::new(None),
             endpoint: Mutex::new(None),
             switching: Default::default(),
             peers: Default::default(),
@@ -468,16 +596,29 @@ impl Node {
             sending: Default::default(),
             dials: Default::default(),
             tunnel: Default::default(),
+            places: Default::default(),
+            strangers: Arc::new(tokio::sync::Semaphore::new(MAX_STRANGERS)),
+            rings: Default::default(),
             events: broadcast::channel(1024).0,
             opts,
         }));
         let db = node.0.opts.dir.join(DB);
         if db.exists() {
-            let key = crypto::load_key(&node.0.opts.dir)?
-                .context("Your history is here, but its key is missing from the system keychain. Restore from a backup, or move the NotBadChat folder away to start fresh.")?;
-            *lock(&node.0.store) = Some(Store::open(&db, key)?);
-            if node.0.me().is_ok() {
-                node.start().await?;
+            match crypto::load_key(&node.0.opts.dir)? {
+                None => *lock(&node.0.locked) = Some("Your history is here, but its key is missing from this computer's keychain."),
+                Some(key) => {
+                    let s = Store::open(&db, key)?;
+                    match s.get::<Profile>("profile") {
+                        // Never treated as a new start: that would write over the person's identity.
+                        Err(_) => *lock(&node.0.locked) = Some("Your history is here, but the key in this computer's keychain does not open it."),
+                        Ok(p) => {
+                            *lock(&node.0.store) = Some(s);
+                            if p.is_some() {
+                                node.start().await?;
+                            }
+                        }
+                    }
+                }
             }
         }
         crate::cli_server::start(node.clone()).await?;
@@ -501,17 +642,30 @@ impl Node {
     async fn bind(&self, hide: bool) -> Result<Endpoint> {
         let secret: String = self.0.store().get("secret")?.context("Your private key is missing")?;
         let secret: [u8; 32] = B64.decode(secret)?.try_into().map_err(|_| anyhow!("Your private key is damaged"))?;
+        let mode = self.0.opts.relay_mode();
+        let ours = mode.relay_map();
+        let b = Endpoint::builder(presets::Minimal).relay_mode(mode);
         let b = if self.0.opts.local_only {
-            Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled)
+            b
         } else {
-            Endpoint::builder(presets::N0)
+            // The same as iroh's own preset, but a friend can't send us to a relay of theirs.
+            b.address_lookup(PkarrPublisher::n0_dns())
+                .address_lookup(relays::Checked(PkarrResolver::n0_dns(), ours.clone()))
+                .address_lookup(relays::Checked(DnsAddressLookup::n0_dns(), ours))
         };
         let b = match self.0.opts.network {
             Some(f) => f(b),
             None => b,
         };
         let b = if hide { b.clear_ip_transports().portmapper_config(PortmapperConfig::Disabled) } else { b };
+        // Little memory for people who only connect. Friends get more, see `is_friend_now`.
+        let limits = QuicTransportConfig::builder()
+            .max_concurrent_bidi_streams(0u32.into())
+            .max_concurrent_uni_streams(4u32.into())
+            .receive_window(STRANGER_WINDOW.into())
+            .build();
         b.secret_key(SecretKey::from_bytes(&secret))
+            .transport_config(limits)
             .alpns(vec![ALPN.to_vec()])
             .bind()
             .await
@@ -522,10 +676,16 @@ impl Node {
         *lock(&self.0.endpoint) = Some(ep.clone());
         let inner = self.0.clone();
         tokio::spawn(async move {
+            let greeting = Arc::new(tokio::sync::Semaphore::new(MAX_GREETING));
             while let Some(incoming) = ep.accept().await {
+                let Ok(place) = greeting.clone().try_acquire_owned() else {
+                    incoming.ignore();
+                    continue;
+                };
                 let inner = inner.clone();
                 tokio::spawn(async move {
                     if let Ok(Ok(conn)) = tokio::time::timeout(Duration::from_secs(20), incoming).await {
+                        drop(place);
                         net::run(inner, conn).await;
                     }
                 });
@@ -595,8 +755,10 @@ impl Node {
         let me = lock(&self.0.endpoint).as_ref().map(|e| e.id());
         ensure!(me != Some(id), "That is your own link. Send it to a friend instead");
         let editing = lock(&self.0.editing);
-        let mut f = self.0.friend(&inv.id)?.unwrap_or_else(|| Friend {
-            id: inv.id.clone(),
+        // One key can be written in more than one way.
+        let key = id.to_string();
+        let mut f = self.0.friend(&key)?.unwrap_or_else(|| Friend {
+            id: key,
             profile: Profile { name: clean(&inv.name).trim().chars().take(60).collect(), ..Default::default() },
             ..Default::default()
         });
@@ -606,7 +768,8 @@ impl Node {
             _ => FriendState::PendingOut,
         };
         f.token = inv.token;
-        f.addr = inv.addr.or(f.addr);
+        // Only links made in tests hold one.
+        f.addr = inv.addr.filter(|_| self.0.opts.local_only).or(f.addr);
         self.0.store().save_friend(&f)?;
         drop(editing);
         lock(&self.0.dials).remove(&f.id);
@@ -619,6 +782,7 @@ impl Node {
         for p in lock(&self.0.peers).remove(id).unwrap_or_default() {
             p.conn.close(0u32.into(), b"bye");
         }
+        self.0.close_tunnel_to(id);
         self.0.emit(json!({"type": "friends"}));
     }
 
@@ -632,12 +796,10 @@ impl Node {
         let _ = std::fs::remove_file(&tmp);
         let salt: [u8; 16] = crypto::random();
         let master = crypto::load_key(dir)?.context("The key is missing")?;
-        let sealed = crypto::seal(&crypto::key_from_passphrase(passphrase, &salt)?, "backup", &master);
+        let all = [&master[..], &db?].concat();
         let mut out = BACKUP_MAGIC.to_vec();
         out.extend(salt);
-        out.extend((sealed.len() as u32).to_be_bytes());
-        out.extend(sealed);
-        out.extend(db?);
+        out.extend(crypto::seal(&crypto::key_from_passphrase(passphrase, &salt, true)?, "backup 2", &all));
         let folder = if self.0.opts.local_only { dir.clone() } else { dirs::download_dir().unwrap_or(dir.clone()) };
         let path = folder.join(format!("notbadchat-{}.backup", now()));
         crypto::write_private(&path, &out)?;
@@ -646,38 +808,45 @@ impl Node {
 
     async fn restore(&self, data: &[u8], passphrase: &str) -> Result<()> {
         ensure!(!self.ready(), "This computer already has a NotBadChat account");
-        let rest = data.strip_prefix(BACKUP_MAGIC).context("That is not a NotBadChat backup")?;
-        ensure!(rest.len() > 20, "That backup is damaged");
-        let (salt, rest) = rest.split_at(16);
-        let (len, rest) = rest.split_at(4);
-        let len = u32::from_be_bytes(len.try_into()?) as usize;
-        ensure!(len < rest.len(), "That backup is damaged");
-        let (sealed, db) = rest.split_at(len);
-        let master = crypto::open(&crypto::key_from_passphrase(passphrase, salt)?, "backup", sealed)
-            .map_err(|_| anyhow!("That password does not open this backup"))?;
-        let master = master.try_into().map_err(|_| anyhow!("That backup is damaged"))?;
+        let (master, db) = open_backup(data, passphrase)?;
         let dir = &self.0.opts.dir;
         let incoming = dir.join("restore.tmp");
-        crypto::write_private(&incoming, db)?;
+        crypto::write_private(&incoming, &db)?;
         // Prove the copy opens before it becomes the real one.
-        {
-            let s = Store::open(&incoming, master)?;
-            s.get::<Profile>("profile")?.context("That backup is empty")?;
+        let good = Store::open(&incoming, master).and_then(|s| s.get::<Profile>("profile")?.context("That backup is empty"));
+        if let Err(e) = good {
+            for suffix in ["", "-wal", "-shm"] {
+                let _ = std::fs::remove_file(dir.join(format!("restore.tmp{suffix}")));
+            }
+            return Err(e);
+        }
+        // History that can't be opened is kept, in case its key turns up.
+        if lock(&self.0.locked).is_some() {
+            let kept = format!("notbadchat-locked-{}.db", now());
+            for suffix in ["-wal", "-shm", ""] {
+                let from = dir.join(format!("{DB}{suffix}"));
+                if from.exists() {
+                    std::fs::rename(from, dir.join(format!("{kept}{suffix}")))?;
+                }
+            }
         }
         *lock(&self.0.store) = None;
         for suffix in ["-wal", "-shm"] {
             let _ = std::fs::remove_file(dir.join(format!("restore.tmp{suffix}")));
             let _ = std::fs::remove_file(dir.join(format!("{DB}{suffix}")));
         }
-        std::fs::rename(&incoming, dir.join(DB))?;
+        // The key first. History without its key would be lost if the app stopped in between.
         crypto::save_key(dir, &master)?;
+        std::fs::rename(&incoming, dir.join(DB))?;
         *lock(&self.0.store) = Some(Store::open(&dir.join(DB), master)?);
+        *lock(&self.0.locked) = None;
         self.start().await
     }
 
     async fn setup(&self, p: Profile) -> Result<()> {
         let p = check_profile(&p)?;
         ensure!(!self.ready(), "NotBadChat is already set up");
+        ensure!(lock(&self.0.locked).is_none(), "There is history here already. Restore from a backup");
         let dir = &self.0.opts.dir;
         let key = match crypto::load_key(dir)? {
             Some(k) => k,
@@ -688,6 +857,7 @@ impl Node {
             }
         };
         let s = Store::open(&dir.join(DB), key)?;
+        ensure!(matches!(s.get::<Profile>("profile"), Ok(None)), "There is history here already. Restore from a backup");
         s.set("secret", &B64.encode(SecretKey::generate().to_bytes()))?;
         s.set("profile", &p)?;
         *lock(&self.0.store) = Some(s);
@@ -701,7 +871,7 @@ impl Node {
             "state" => {
                 let ready = self.ready();
                 let id = lock(&i.endpoint).as_ref().map(|e| e.id().to_string());
-                return Ok(json!({"ready": ready, "me": if ready { Some(i.me()?) } else { None }, "id": id, "hide_ip": ready && i.hidden()}));
+                return Ok(json!({"ready": ready, "me": if ready { Some(i.me()?) } else { None }, "id": id, "locked": *lock(&i.locked), "hide_ip": ready && i.hidden()}));
             }
             "setup" => {
                 self.setup(serde_json::from_value(a)?).await?;
@@ -775,12 +945,14 @@ impl Node {
             "set_friend" => {
                 let _editing = lock(&i.editing);
                 let mut f = i.need(&id()?)?;
+                let mut changed = None;
                 if a.get("ai").is_some() {
                     let ai: String = arg(&a, "ai")?;
                     ensure!(i.ais()?.iter().any(|x| x.label.id == ai), "That AI was removed");
-                    let access = f.ais.entry(ai).or_default();
+                    let access = f.ais.entry(ai.clone()).or_default();
                     if a.get("send").is_some() {
                         access.send = arg(&a, "send")?;
+                        changed = Some((ai, access.send));
                     }
                     if a.get("read").is_some() {
                         access.read = arg(&a, "read")?;
@@ -794,6 +966,9 @@ impl Node {
                     f.verified = arg(&a, "verified")?;
                 }
                 i.store().save_friend(&f)?;
+                if let Some((ai, send)) = changed {
+                    i.take_back(&f.id, &ai, send)?;
+                }
                 i.broadcast_hello(Some(&f.id));
                 i.emit(json!({"type": "friends"}));
                 Value::Null
@@ -814,14 +989,14 @@ impl Node {
                 let id = id()?;
                 let mut v = i.ais()?;
                 v.retain(|x| x.label.id != id);
-                let s = i.store();
-                s.set("ais", &v)?;
-                for mut f in s.friends()? {
+                i.store().set("ais", &v)?;
+                let friends = i.store().friends()?;
+                for mut f in friends {
                     if f.ais.remove(&id).is_some() {
-                        s.save_friend(&f)?;
+                        i.store().save_friend(&f)?;
+                        i.take_back(&f.id, &id, AiSend::Off)?;
                     }
                 }
-                drop(s);
                 i.emit(json!({"type": "friends"}));
                 Value::Null
             }
@@ -939,7 +1114,7 @@ impl Node {
                 if i.hidden() {
                     hide::call_addresses(&mut data);
                 }
-                let _ = p.tx.send(Wire::Signal { call: arg(&a, "call")?, kind: arg(&a, "kind")?, data });
+                p.send(Wire::Signal { call: arg(&a, "call")?, kind: arg(&a, "kind")?, data });
                 Value::Null
             }
             // One call at a time, so a new way through replaces the last one.
@@ -1048,7 +1223,13 @@ impl Node {
                 let f = self.ai_friend(&ai, &arg::<String>(a, "to")?)?;
                 ensure!(!f.ai_muted_by_them, "{} has muted messages from AIs", f.profile.name);
                 let ask = f.access(&ai).send == AiSend::Ask;
-                let body = Body { author: Author::Ai, ai: Some(ai.clone()), text: arg(a, "text")?, ..Default::default() };
+                let text = checks::plain_to_see(&arg::<String>(a, "text")?);
+                let body = Body { author: Author::Ai, ai: Some(ai.clone()), text, ..Default::default() };
+                if ask {
+                    let waiting = i.store().in_state(&f.id, MsgState::Approval)?;
+                    let n = waiting.iter().filter(|m| m.body.ai.as_ref().is_some_and(|a| a.id == ai.id)).count();
+                    ensure!(n < MAX_APPROVALS, "{MAX_APPROVALS} of your messages to {} are waiting for approval. Wait until the person has looked at them", f.profile.name);
+                }
                 let m = i.queue(&f.id, body, None, if ask { MsgState::Approval } else { MsgState::Waiting })?;
                 if ask {
                     i.emit(json!({"type": "approval", "peer": f.id, "from": f.profile.name, "ai": ai.name}));

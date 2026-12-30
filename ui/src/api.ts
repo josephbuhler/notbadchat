@@ -28,7 +28,7 @@ export interface Friend extends Profile {
   hidden: boolean;
   online: boolean; direct: boolean | null; unread: number; waiting: number; approval: string | null; last: Message | null;
 }
-export interface State { ready: boolean; me: Profile | null; hide_ip: boolean }
+export interface State { ready: boolean; me: Profile | null; hide_ip: boolean; locked: string | null }
 /** Half of a safety number, from one person's key. */
 export interface Half { digits: string[]; mine: boolean }
 export type AppEvent =

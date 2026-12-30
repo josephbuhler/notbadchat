@@ -131,6 +131,15 @@ impl Inner {
         Ok(addr)
     }
 
+    /// For someone who is no longer a friend.
+    pub fn close_tunnel_to(&self, peer: &str) {
+        self.with_tunnel(|t| {
+            if t.as_ref().is_some_and(|t| t.peer == peer) {
+                *t = None;
+            }
+        });
+    }
+
     pub fn close_tunnel(&self, call: &str) {
         self.with_tunnel(|t| {
             if t.as_ref().is_some_and(|t| t.call == call) {

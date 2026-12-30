@@ -1,11 +1,15 @@
 //! The local door the `notbadchat` command uses. It listens on this computer only, and a caller must
 //! know the secret in `cli.json`, which only this user can read. The key says which AI is calling.
+//!
+//! We prove first that we know it too. After the app quits, someone else on this computer could take over
+//! the port, and must not be handed an AI's key or speak to it as us.
 use crate::{crypto, node::Node};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::path::Path;
+use sha2::{Digest, Sha256};
+use std::{path::Path, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},
@@ -23,6 +27,20 @@ impl CliInfo {
     }
 }
 
+const MAX_CALLERS: usize = 32;
+const ASK_WITHIN: Duration = Duration::from_secs(5);
+
+/// What a caller asks the app to prove itself with. New every time.
+pub fn nonce() -> String {
+    URL_SAFE_NO_PAD.encode(crypto::random::<32>())
+}
+
+/// The app's answer to a caller's random `nonce`.
+pub fn proof(secret: &str, nonce: &str) -> String {
+    let h = Sha256::digest(format!("notbadchat app {} {secret} {nonce}", secret.len()));
+    URL_SAFE_NO_PAD.encode(Sha256::digest(h))
+}
+
 pub async fn start(node: Node) -> Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let info = CliInfo {
@@ -33,15 +51,18 @@ pub async fn start(node: Node) -> Result<()> {
     let _ = std::fs::remove_file(&path);
     crypto::write_private(&path, &serde_json::to_vec(&info)?)?;
     let secret = info.secret;
+    let places = Arc::new(tokio::sync::Semaphore::new(MAX_CALLERS));
     tokio::spawn(async move {
         loop {
             // A failed accept, such as too many open files, must not spin.
             let Ok((s, _)) = listener.accept().await else {
-                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                tokio::time::sleep(Duration::from_millis(200)).await;
                 continue;
             };
+            let Ok(place) = places.clone().try_acquire_owned() else { continue };
             let (node, secret) = (node.clone(), secret.clone());
             tokio::spawn(async move {
+                let _place = place;
                 let _ = serve(node, secret, s).await;
             });
         }
@@ -51,9 +72,18 @@ pub async fn start(node: Node) -> Result<()> {
 
 async fn serve(node: Node, secret: String, s: TcpStream) -> Result<()> {
     let (r, mut w) = s.into_split();
-    let mut line = String::new();
-    BufReader::new(r.take(1024 * 1024)).read_line(&mut line).await?;
-    let req: Value = serde_json::from_str(&line)?;
+    let mut r = BufReader::new(r.take(1024 * 1024));
+    let req: Value = tokio::time::timeout(ASK_WITHIN, async {
+        let mut line = String::new();
+        r.read_line(&mut line).await?;
+        let first: Value = serde_json::from_str(&line)?;
+        let nonce = first["nonce"].as_str().filter(|n| n.len() >= 16).context("not our command")?;
+        w.write_all(format!("{}\n", json!({"proof": proof(&secret, nonce)})).as_bytes()).await?;
+        line.clear();
+        r.read_line(&mut line).await?;
+        anyhow::Ok(serde_json::from_str(&line)?)
+    })
+    .await??;
     if req["secret"].as_str() != Some(secret.as_str()) {
         return Ok(());
     }
@@ -65,8 +95,14 @@ async fn serve(node: Node, secret: String, s: TcpStream) -> Result<()> {
         if let Err(e) = node.ai_event(key, &Value::Null) {
             return refuse(&mut w, e).await;
         }
+        let mut byte = [0u8; 1];
         loop {
-            match ev.recv().await {
+            let e = tokio::select! {
+                e = ev.recv() => e,
+                // The caller is gone.
+                _ = r.read(&mut byte) => return Ok(()),
+            };
+            match e {
                 Ok(e) => match node.ai_event(key, &e) {
                     Ok(Some(m)) => w.write_all(format!("{}\n", json!({"ok": m})).as_bytes()).await?,
                     Ok(None) => {}

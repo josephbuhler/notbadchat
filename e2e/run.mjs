@@ -110,8 +110,19 @@ try {
   await button(a, "Close").click();
   assert.match(cli(keys.Claude, "send", "--to", "maya", "Hi Maya, Claude here. Is Friday at 7 still good for you?"), /waiting for approval/);
   await button(a, "Send it").waitFor();
+  // A second message must not take the first one's place under the pointer.
+  const place = await button(a, "Send it").boundingBox();
+  cli(keys.Claude, "send", "--to", "maya", "Another one");
+  await a.getByText("Waiting for the one above").waitFor();
   await a.screenshot({ path: join(shots, "6-approve.png") });
+  await a.mouse.click(place.x + place.width / 2, place.y + place.height / 2);
+  assert.deepEqual((await hosts[0].api("friends"))[0].approval, "Claude");
+  assert.equal(await b.getByText("Another one").count(), 0);
   await button(a, "Send it").click();
+  await a.getByText("Waiting for the one above").waitFor({ state: "detached" });
+  assert.ok(await button(a, "Send it").isDisabled(), "the next one waits a moment");
+  await button(a, "Discard").click();
+  await button(a, "Send it").waitFor({ state: "detached" });
   await b.getByText("Claude · for Joe").waitFor();
   await b.getByText("Replying to Joe's Claude").waitFor();
   await b.getByLabel("Message Joe").fill("7 is perfect");

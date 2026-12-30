@@ -29,7 +29,7 @@ export function How({ onClose }: { onClose: () => void }) {
           <Row icon={CloudOff} who="The makers of NotBadChat">Nothing. There is no NotBadChat server.</Row>
           <Row icon={Users} who="Your friends">What you send them, your name, email and photo, and when you are online. {hide ? "Not your IP address, unless they saw it before you hid it." : "Your IP address too."}</Row>
           <Row icon={Link} who="Anyone with your invite link">Your name and when you are online{hide ? "" : ", and maybe your IP address"}. Your email and photo only once you accept them.</Row>
-          <Row icon={Waypoints} who="The relay, run by iroh">Your IP address, and which apps connect and when. Never what you say.</Row>
+          <Row icon={Waypoints} who="iroh, who run the relay">Your IP address, and which apps look for each other and connect, and when. Never what you say.</Row>
           <Row icon={Phone} who="Cloudflare and Google">{hide ? "Nothing from you, while you hide your IP address." : "Your IP address when you start or answer a call. They help the two apps find each other."}</Row>
           <Row icon={AiIcon} who="AIs you add in Settings">Only messages to and from that AI, unless you let it read a whole chat.</Row>
           <Row icon={Server} who="GitHub">Your IP address when the app looks for updates.</Row>
