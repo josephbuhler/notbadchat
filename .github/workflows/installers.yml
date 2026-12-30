@@ -28,6 +28,8 @@ jobs:
       - run: npm ci
       - run: node scripts/sidecar.mjs --target ${{ matrix.target }}
       - run: npx tauri build --target ${{ matrix.target }}
+        # Or GitHub builds a plain Mac download window, without the design.
+        env: { TAURI_BUNDLER_DMG_IGNORE_CI: "true" }
       # What an installed Mac app downloads to update itself. Windows uses its installer.
       - if: runner.os == 'macOS'
         run: |
