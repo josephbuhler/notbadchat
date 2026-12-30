@@ -148,6 +148,8 @@ try {
   await button(a, "Close").click();
   joe.cli(key, "send", "--to", "maya", "Hi Maya, Claude here. Is Friday at 7 still good for you?");
   await button(a, "Send it").waitFor();
+  await a.waitForTimeout(2500); // the buttons wake up after a moment
+  await a.mouse.move(700, 600);
   await shot(a, "ai-approval");
   await button(a, "Send it").click();
   await until(async () => (await maya.api("messages", { id: m.theirs })).length === 3);

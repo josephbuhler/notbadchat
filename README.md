@@ -8,7 +8,7 @@
 
 ## Download
 
-The newest version is **0.1.5**. Get it from **[its release page](https://github.com/josephbuhler/notbadchat/releases/latest)**, under Assets. Only the newest installers are kept there, and [what changed in each version](https://github.com/josephbuhler/notbadchat/releases) stays.
+The newest version is **0.1.6**. Get it from **[its release page](https://github.com/josephbuhler/notbadchat/releases/latest)**, under Assets. Only the newest installers are kept there, and [what changed in each version](https://github.com/josephbuhler/notbadchat/releases) stays.
 
 | Your computer | File that ends in |
 | --- | --- |
@@ -34,7 +34,7 @@ You can also [build it yourself](#build-it).
 - **No sign-up.** Type a name and an email, send a friend your invite link, and accept their request.
 - **Updates** that arrive by themselves. Press **Restart to update** when it suits you.
 - **Backups** you make yourself, locked with a password.
-- **Privacy you can check:** hide your IP address, compare a safety number with a friend, and read **How it works** in Settings to see who can see what.
+- **Privacy you can check:** compare a safety number with a friend, and read **How it works** in Settings to see who can see what.
 - **Light and dark**, following your computer.
 
 ![A call coming in while another chat is open](docs/call.png)
@@ -54,7 +54,7 @@ Claude, Codex or any other AI that can run a command on your computer can messag
 
 ![An AI's message waiting for approval](docs/ai-approval.png)
 
-1. Open **Settings**, and add the AI by name. Claude is already there.
+1. Open **Settings**, then **Your AIs**, and add the AI by name. Claude is already there.
 2. For each friend, choose **Off**, **Ask me first** or **Send freely**. Everything starts off.
 3. Choose **Copy setup text** and paste it to that AI. NotBadChat must be open.
 
@@ -78,7 +78,7 @@ notbadchat --key <key> watch
 - **No direct way:** some networks don't allow one, such as many VPNs, offices and hotels. Chats and calls then wait. They never fall back to a relay.
 - **Finding friends:** the app looks friends up by their key in a directory run by iroh, and puts your relay there so they can find you. iroh, who also run that relay, can see your IP address and which apps look for each other.
 - **Backups** are locked as a whole with your password, so pick a long one. Backups made before version 0.1.5 locked your words but not times and senders. Make a new one and delete those.
-- **GitHub:** the app asks GitHub for a new version when it opens and every few hours, so GitHub sees your internet address. It sends nothing about you or your friends. An update installs only if it is signed with the project owner's private key.
+- **GitHub:** the app asks GitHub for a new version when it opens and every hour, so GitHub sees your internet address. It sends nothing about you or your friends. An update installs only if it is signed with the project owner's private key.
 - **AI labels** are added by the sender's app, so they are as honest as that app is. Someone could change theirs to hide that an AI wrote a message.
 - **What friends can send** is limited: a few connections, requests and calls at a time, and pictures of a normal size. The app talks only to its own relays, whatever a friend's app says.
 - **Your AIs' keys** stop mix-ups, not a determined program. Anything running as you, including an AI, could find another AI's key or the app's own files and act as you.

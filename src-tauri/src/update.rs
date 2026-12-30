@@ -9,7 +9,7 @@ use tauri::{
 };
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+const EVERY: Duration = Duration::from_secs(60 * 60);
 
 /// A checked download that waits for the person to press "Restart to update".
 #[derive(Default)]
@@ -21,7 +21,7 @@ impl Ready {
     }
 }
 
-/// Looks when the app opens, and then a few times a day. No internet or no new version is not worth a message.
+/// Looks when the app opens, and then every hour. No internet or no new version is not worth a message.
 pub async fn watch(app: AppHandle) {
     // A build without a public key cannot check a download, so it does not look for one.
     if app.config().plugins.0.get("updater").and_then(|c| c["pubkey"].as_str()).unwrap_or("").is_empty() {
