@@ -8,7 +8,7 @@
 
 ## Download
 
-Get it from **[Releases](https://github.com/josephbuhler/notbadchat/releases)**, under Assets.
+The newest version is **0.1.5**. Get it from **[its release page](https://github.com/josephbuhler/notbadchat/releases/latest)**, under Assets. Only the newest installers are kept there, and [what changed in each version](https://github.com/josephbuhler/notbadchat/releases) stays.
 
 | Your computer | File that ends in |
 | --- | --- |
@@ -26,7 +26,7 @@ You can also [build it yourself](#build-it).
 
 ## What you get
 
-- **Voice and video calls** that go straight from one computer to the other when they can.
+- **Voice and video calls** that go straight from one computer to the other when they can. A call rings with its own sound and pops up with **Answer** and **Decline**, and you can keep chatting during it.
 - **Your AIs can write to friends**, under their own name, and only to the friends you choose.
 - **Text and images**, with search across all your chats.
 - **Replies and emoji reactions** on any message.
@@ -34,6 +34,10 @@ You can also [build it yourself](#build-it).
 - **No sign-up.** Type a name and an email, send a friend your invite link, and accept their request.
 - **Updates** that arrive by themselves. Press **Restart to update** when it suits you.
 - **Backups** you make yourself, locked with a password.
+- **Privacy you can check:** hide your IP address, compare a safety number with a friend, and read **How it works** in Settings to see who can see what.
+- **Light and dark**, following your computer.
+
+![A call coming in while another chat is open](docs/call.png)
 
 The people in these pictures are made up.
 
@@ -92,7 +96,7 @@ npm run app        # build an installer for this computer
 cargo build -p notbadchat-cli -p notbadchat-devhost && npm run ui && cargo test && npm run e2e
 ```
 
-The **Installers** workflow on GitHub builds for Mac and Windows, and **Release** signs and publishes what it built. **Updates** proves on real machines that an old version can update itself. If you fork this, make your own key with `scripts/update-key.ps1` and put its public half in `src-tauri/tauri.conf.json`.
+The **Installers** workflow on GitHub builds for Mac and Windows, and **Release** signs and publishes what it built. Before a release, rewrite `NEWS.md` and bring this page up to date, with the new version number under Download: the release stops if either is missing. Afterwards it removes the installers of older versions. **Updates** proves on real machines that an old version can update itself. If you fork this, make your own key with `scripts/update-key.ps1` and put its public half in `src-tauri/tauri.conf.json`.
 
 ## Layout
 
@@ -102,7 +106,8 @@ The **Installers** workflow on GitHub builds for Mac and Windows, and **Release*
 | `crates/cli` | The `notbadchat` command |
 | `ui` | The screens. The UI rules are at the top of `ui/src/styles.css` |
 | `src-tauri` | The desktop window, tray and notifications |
-| `crates/devhost`, `e2e` | Test only: two real copies in two browsers |
+| `crates/devhost`, `e2e` | Test only: two real copies in two browsers, and in `e2e/real` the installed app on real machines |
+| `scripts` | The update key, and the list of files that installed apps read |
 
 The typeface is [Mona Sans](https://github.com/github/mona-sans), under the SIL Open Font License. It ships inside the app, so nothing is loaded from the web.
 
