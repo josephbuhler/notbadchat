@@ -76,7 +76,7 @@ input::-webkit-search-cancel-button { filter: grayscale(1); }
 
 /* The window's own bar. src-tauri/src/snap.rs knows the size of its buttons. */
 .bar { height: var(--bar); flex: none; display: flex; align-items: center; justify-content: space-between; padding-left: 16px; background: var(--side); color: var(--ink); -webkit-app-region: drag; app-region: drag; }
-.bar.mac { padding-left: 84px; }
+.bar.mac { padding-left: 88px; }
 .bar.in-call { background: var(--them); --ink: var(--black); }
 .bar .brand { font-size: 14px; }
 .bar .mark { width: 22px; height: 22px; }
