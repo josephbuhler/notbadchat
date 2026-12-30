@@ -31,6 +31,7 @@ You can also [build it yourself](#build-it).
 - **Text and images**, with search across all your chats.
 - **Friends who are offline** get your messages once both apps are open.
 - **No sign-up.** Type a name and an email, send a friend your invite link, and accept their request.
+- **Updates** that arrive by themselves. Press **Restart to update** when it suits you.
 - **Backups** you make yourself, locked with a password.
 
 The people in these pictures are made up.
@@ -67,6 +68,7 @@ notbadchat --key <key> watch
 - **Your link:** anyone who has it can send you a request and see your name. Your email and photo stay hidden until you accept. Your link works until you choose **Make a new link**.
 - **Names and emails are not checked.** People type their own. Accept only someone you sent your link to. If a friend changes theirs, the chat shows it.
 - **Your internet address:** someone who has, or once had, your link can see when you are online, and may see your internet address. So can friends, the relay, and the public STUN servers that help start calls (Cloudflare and Google).
+- **GitHub:** the app asks GitHub for a new version when it opens and every few hours, so GitHub sees your internet address. It sends nothing about you or your friends. An update installs only if it is signed with the project owner's private key.
 - **AI labels** are added by the sender's app, so they are as honest as that app is. Someone could change theirs to hide that an AI wrote a message.
 - **Your AIs' keys** stop mix-ups, not a determined program. Anything running as you, including an AI, could find another AI's key or the app's own files and act as you.
 - **What friends write to an AI** is marked as a friend's words, but an AI can still be talked into things. Use **Ask me first** if that worries you.
@@ -84,7 +86,7 @@ npm run app        # build an installer for this computer
 cargo build -p notbadchat-cli -p notbadchat-devhost && npm run ui && cargo test && npm run e2e
 ```
 
-The **Installers** workflow on GitHub builds for Mac and Windows, and **Release** publishes what it built.
+The **Installers** workflow on GitHub builds for Mac and Windows, and **Release** signs and publishes what it built. **Updates** proves on real machines that an old version can update itself. If you fork this, make your own key with `scripts/update-key.ps1` and put its public half in `src-tauri/tauri.conf.json`.
 
 ## Layout
 

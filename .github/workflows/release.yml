@@ -1,5 +1,5 @@
 name: Release
-# Publishes the installers from a finished Installers run. Run it again with the same version to add more.
+# Signs and publishes what a finished Installers run built. Apps that are already installed then update themselves.
 on:
   workflow_dispatch:
     inputs:
@@ -14,6 +14,7 @@ permissions:
   contents: write
 jobs:
   release:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -22,12 +23,31 @@ jobs:
       RUN: ${{ inputs.run }}
       VERSION: ${{ inputs.version }}
     steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: npm ci --ignore-scripts
       - name: Get the installers
         run: |
-          [ "$(gh api "repos/$GH_REPO/actions/runs/$RUN" --jq .path)" = .github/workflows/installers.yml ]
+          # Built from main by the Installers workflow, all four, at this version.
+          [ "$(gh api "repos/$GH_REPO/actions/runs/$RUN" --jq '[.path, .head_branch, .conclusion] | join(" ")')" = ".github/workflows/installers.yml main success" ]
           gh run download "$RUN" --dir built
-          mkdir files && find built -type f \( -name '*.exe' -o -name '*.dmg' \) -exec mv -t files {} +
+          mkdir files && find built -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.app.tar.gz' \) -exec mv -t files {} +
           cd files && ls -l && sha256sum *
+          for f in x64-setup.exe arm64-setup.exe x64.dmg aarch64.dmg x64.app.tar.gz aarch64.app.tar.gz; do test -f "NotBadChat_${VERSION#v}_$f"; done
+      # The only place that ever sees the private key. scripts/update-key.ps1 makes it.
+      - name: Sign the updates
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: |
+          for f in files/*.exe files/*.app.tar.gz; do npx tauri signer sign --app-version "${VERSION#v}" "$f" > /dev/null; done
+      - name: List them for the app
+        run: |
+          n="NotBadChat_${VERSION#v}"
+          node scripts/latest.mjs "$(jq -r .plugins.updater.pubkey src-tauri/tauri.conf.json)" "${VERSION#v}" "https://github.com/$GH_REPO/releases/download/$VERSION" files \
+            "macOS-ARM64=${n}_aarch64.app.tar.gz" "macOS-X64=${n}_x64.app.tar.gz" "Windows-ARM64=${n}_arm64-setup.exe" "Windows-X64=${n}_x64-setup.exe" > latest.json
+          rm files/*.sig
       - name: Publish
         run: |
           if ! gh release view "$VERSION" > /dev/null 2>&1; then
@@ -45,6 +65,8 @@ jobs:
           **Mac:** try to open it once and choose **Done**, not **Move to Trash**. Then go to **System Settings**, **Privacy & Security**, and choose **Open Anyway**.
           END
             sha=$(gh api "repos/$GH_REPO/actions/runs/$RUN" --jq .head_sha)
-            gh release create "$VERSION" --target "$sha" --prerelease --title "NotBadChat $VERSION" --notes-file notes.md
+            gh release create "$VERSION" --target "$sha" --draft --title "NotBadChat $VERSION" --notes-file notes.md
           fi
-          gh release upload "$VERSION" files/* --clobber
+          # Installed apps see it only once every file is there.
+          gh release upload "$VERSION" files/* latest.json --clobber
+          gh release edit "$VERSION" --draft=false --latest
