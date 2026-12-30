@@ -27,6 +27,14 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
       - run: npm ci --ignore-scripts
+      - name: Check that the private key belongs to the public key in the app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: |
+          [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] || { echo "::error::The UPDATE_KEY secret is missing"; exit 1; }
+          mkdir try && echo hello > try/file && npx tauri signer sign --app-version 0.0.0 try/file > /dev/null
+          node scripts/latest.mjs "$(jq -r .plugins.updater.pubkey src-tauri/tauri.conf.json)" 0.0.0 https://example.com try Windows-X64=file > /dev/null
       - name: Get the installers
         run: |
           # Built from main by the Installers workflow, all four, at this version.
@@ -52,7 +60,7 @@ jobs:
         run: |
           if ! gh release view "$VERSION" > /dev/null 2>&1; then
             cat > notes.md <<'END'
-          An early version for trying out. It is not signed yet, so your computer will warn you the first time you open it. Automatic tests had a real Mac and a real Windows ARM PC chat and call each other over the internet, with a pretend camera and microphone.
+          An early version for trying out. Once it is installed, it finds new versions by itself. It is not signed yet, so your computer will warn you the first time you open it. Automatic tests had a real Mac and a real Windows ARM PC chat and call each other over the internet, with a pretend camera and microphone.
 
           | Your computer | File that ends in |
           | --- | --- |
