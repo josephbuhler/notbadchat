@@ -29,11 +29,12 @@
 html, body, #root { height: 100%; }
 #root { display: flex; flex-direction: column; }
 #root > main { flex: 1; min-height: 0; }
-/* Only the thumb: no arrows and no track. */
-::-webkit-scrollbar { width: 8px; height: 8px; background: none; }
-::-webkit-scrollbar-button, ::-webkit-scrollbar-corner, ::-webkit-scrollbar-track { display: none; }
-::-webkit-scrollbar-thumb { background: var(--edge); border-radius: 4px; }
-::-webkit-scrollbar-thumb:hover { background: var(--quiet); }
+/* Only the thumb: no arrows and no track. It is 8px wide and stays 4px clear of every edge. */
+::-webkit-scrollbar { width: 16px; height: 16px; background: none; }
+::-webkit-scrollbar-button, ::-webkit-scrollbar-corner { display: none; }
+::-webkit-scrollbar-track { background: none; }
+::-webkit-scrollbar-thumb { background: var(--edge) padding-box; border: 4px solid transparent; border-radius: 8px; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--quiet); }
 body { font: 14px/1.45 "Mona Sans Variable", system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); overflow: hidden; user-select: none; -webkit-user-select: none; }
 h1, h2, .hint.big { font-stretch: 125%; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; color: var(--ink); }
 h1 { font-size: 18px; } h2 { font-size: 28px; } h3 { font-size: 15px; font-weight: 700; }
@@ -128,7 +129,7 @@ dialog > .bar { position: fixed; inset: 0 0 auto; }
 .app { display: grid; grid-template-columns: 272px minmax(0, 1fr); }
 .top { height: var(--top); flex: none; display: flex; align-items: center; gap: 8px; }
 aside { display: flex; flex-direction: column; background: var(--side); padding: 0 16px 16px; min-height: 0; position: relative; }
-aside .search { margin: 24px 0 16px; }
+aside .search { margin: 0 0 12px; }
 /* The gap on the right is the scrollbar's, so rows stay put when it comes and goes. */
 nav, .hits { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; margin: 0 -16px 8px -8px; display: flex; flex-direction: column; gap: 4px; }
 aside .update { margin-bottom: 8px; }
@@ -153,20 +154,11 @@ aside .update { margin-bottom: 8px; }
 .you b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
 
 .chat { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-.chat > .top { position: relative; padding: 0 16px; }
-/* A friend coming online fills the header from their picture outwards. */
-.chat > .top::before { content: ""; position: absolute; inset: 0; background: var(--them); clip-path: circle(0 at 40px 50%); transition: clip-path 0.4s ease-out; }
-.chat > .top.here::before { clip-path: circle(160% at 40px 50%); }
-.chat > .top::after { content: ""; position: absolute; inset: auto 0 0; height: 1px; background: var(--line); }
-.chat > .top.here::after { content: none; }
-.chat > .top > * { position: relative; z-index: 1; }
-.here.top { color: var(--black); }
-.here.top small { color: inherit; }
-.here.top .avatar { background: var(--black); color: var(--them); }
-.here.top button { border-color: var(--black); }
-.here.top button:not(.who):not(:disabled) { background: var(--black); color: #ffffff; }
-.here.top button:not(.who):hover:not(:disabled) { background: #3a3a3a; }
-.here.top :focus-visible { outline-color: var(--black); }
+.here.top .status { color: var(--ink); }
+/* No friend's color behind this row: their messages scroll up to it and would melt into it. */
+.chat > .top { padding: 0 16px; border-bottom: 1px solid var(--line); }
+.here.top button:not(.who):not(:disabled) { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
+.here.top button:not(.who):hover:not(:disabled) { opacity: 0.85; }
 .chat.empty { align-items: center; justify-content: center; gap: 16px; padding: 24px; text-align: center; }
 .chat.empty .pair { margin-bottom: 24px; }
 .chat.empty h2 { font-size: 40px; overflow-wrap: anywhere; }
@@ -180,7 +172,7 @@ aside .update { margin-bottom: 8px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; border: 2px solid currentColor; flex: none; }
 .dot.on { background: currentColor; }
 
-.messages { flex: 1; overflow-y: auto; scrollbar-gutter: stable; padding: 16px 8px 16px 16px; display: flex; flex-direction: column; gap: 3px; }
+.messages { flex: 1; overflow-y: auto; scrollbar-gutter: stable; padding: 16px 0 16px 16px; display: flex; flex-direction: column; gap: 3px; }
 /* Never squeeze a message to fit. Scroll instead. */
 .messages > * { flex: none; }
 .messages > :first-child { margin-top: auto; }
@@ -249,10 +241,13 @@ aside .update { margin-bottom: 8px; }
 
 dialog { border: 0; padding: 0; margin: auto; top: var(--bar); overflow: hidden; color: inherit; background: var(--bg); border-radius: 20px; }
 dialog::backdrop { background: rgb(0 0 0 / 0.6); }
-.dialog { width: 496px; max-width: calc(100vw - 32px); max-height: calc(100vh - var(--bar) - 48px); overflow-y: auto; padding: 24px; display: flex; flex-direction: column; gap: 32px; }
-.dialog > header { display: flex; align-items: center; gap: 16px; }
+.dialog { width: 496px; max-width: calc(100vw - 32px); max-height: calc(100vh - var(--bar) - 48px); display: flex; flex-direction: column; }
+/* The title and Close stay put, so the scrollbar starts below them, and it stops before the round corners. */
+.dialog > .body { min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 8px 8px 24px 24px; display: flex; flex-direction: column; gap: 32px; }
+.dialog > .body::-webkit-scrollbar-track { margin-bottom: 16px; }
+.dialog > header { flex: none; padding: 24px; display: flex; align-items: center; gap: 16px; }
 .dialog > header h2 { flex: 1; min-width: 0; }
-.dialog > header.them { background: var(--them); color: var(--black); margin: -24px -24px -8px; padding: 24px; }
+.dialog > header.them { background: var(--them); color: var(--black); margin-bottom: 16px; }
 .dialog > header.them h2 { color: inherit; }
 .dialog > header.them .avatar { background: var(--black); color: var(--them); box-shadow: none; }
 .dialog > header.them .icon { border-color: var(--black); }
