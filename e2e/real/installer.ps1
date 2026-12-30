@@ -1,4 +1,4 @@
-# Tests the Windows installer the way people and the updater use it. Needs old.exe (the latest release) and new.exe.
+# Tests the Windows installer the way people and the updater use it. Needs old.exe (version 0.1.2) and new.exe.
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @'

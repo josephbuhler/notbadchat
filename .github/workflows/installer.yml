@@ -1,5 +1,5 @@
 name: Installer test
-# Tests the Windows installer and the Mac download window themselves, with the app from the latest release inside.
+# Tests the Windows installer and the Mac download window themselves, with the app from version 0.1.2 inside.
 # Takes a few minutes, because it builds no Rust. Screenshots are in the run's files.
 on:
   workflow_dispatch:
@@ -29,7 +29,7 @@ jobs:
       - name: Pack the released app into the new installer
         shell: pwsh
         run: |
-          gh release download --pattern "*_${{ matrix.arch }}-setup.exe" --output old.exe
+          gh release download v0.1.2 --pattern "*_${{ matrix.arch }}-setup.exe" --output old.exe
           7z x -y -oold old.exe | Out-Null
           $out = "target/${{ matrix.target }}/release"
           New-Item -ItemType Directory -Force $out, src-tauri/binaries, dist | Out-Null
@@ -58,7 +58,7 @@ jobs:
       - name: Pack the released app into the new download
         env: { TAURI_BUNDLER_DMG_IGNORE_CI: "true" }
         run: |
-          gh release download --pattern "*_aarch64.dmg" --output old.dmg
+          gh release download v0.1.2 --pattern "*_aarch64.dmg" --output old.dmg
           hdiutil attach -nobrowse -mountpoint /tmp/old old.dmg
           t=aarch64-apple-darwin; mkdir -p target/$t/release src-tauri/binaries dist
           cp /tmp/old/NotBadChat.app/Contents/MacOS/* target/$t/release/
