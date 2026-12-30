@@ -1,4 +1,4 @@
-// Runs inside the app for popup.mjs: makes an account and asks to be friends. The rest happens from outside.
+// Runs inside the app for popup.mjs and settings.mjs: makes an account and asks to be friends. The rest happens from outside.
 (async () => {
   if (window.selftest) return;
   window.selftest = true;

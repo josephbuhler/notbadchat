@@ -1,4 +1,4 @@
-# The real mouse and screen in Windows, for popup.mjs: screen.ps1 cover | click <x> <y> | shot <name>
+# The real mouse and screen in Windows, for popup.mjs and settings.mjs: screen.ps1 cover | front | click <x> <y> | key <arrow-down or return> | shot <name>
 param($Do, $A, $B)
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @'
@@ -20,6 +20,8 @@ switch ($Do) {
     $t = [Text.StringBuilder]::new(200); [void][S]::GetWindowText([S]::GetForegroundWindow(), $t, 200); "In front: $t"
   }
   'click' { [void][S]::SetCursorPos($A, $B); Start-Sleep -Milliseconds 150; [S]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 60; [S]::mouse_event(4, 0, 0, 0, 0) }
+  'front' { $p = Get-Process notbadchat-app | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1; [void][S]::SetForegroundWindow($p.MainWindowHandle) }
+  'key' { [Windows.Forms.SendKeys]::SendWait($(if ($A -eq 'return') { '{ENTER}' } else { '{DOWN}' })) }
   'shot' {
     $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     $b = [Drawing.Bitmap]::new($s.Width, $s.Height); [Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size)

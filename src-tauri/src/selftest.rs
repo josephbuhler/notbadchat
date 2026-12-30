@@ -26,6 +26,7 @@ pub fn run(w: &Webview, p: &PageLoadPayload<'_>) {
         "restart": env::var("SELFTEST_RESTART").is_ok(),
     });
     let js = match env::var("SELFTEST_POPUP") {
+        Ok(v) if v == "settings" => concat!(include_str!("../../e2e/real/popup.js"), "\n", include_str!("../../e2e/real/settings.js")),
         Ok(_) => include_str!("../../e2e/real/popup.js"),
         Err(_) => include_str!("../../e2e/real/selftest.js"),
     };
