@@ -67,6 +67,14 @@ try {
   assert.equal(row[0][1], 40);
   for (const n of ["Voice", "Video", "Settings"]) assert.equal((await box(button(a, n)))[1], 40);
 
+  // A sideways swipe on the trackpad is stopped, and an up and down one is not.
+  await a.evaluate(() => { window.swipes = []; addEventListener("wheel", (e) => window.swipes.push(e.defaultPrevented)); });
+  await a.locator(".messages").hover();
+  await a.mouse.wheel(120, 4);
+  await a.mouse.wheel(4, 120);
+  await a.waitForFunction(() => window.swipes.length === 2);
+  assert.deepEqual(await a.evaluate(() => window.swipes), [true, false]);
+
   await button(a, "Send").click();
   await b.locator(".picture img").waitFor();
   await a.getByText("Delivered").first().waitFor();

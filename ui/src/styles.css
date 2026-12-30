@@ -25,7 +25,8 @@
 }
 /* No white flash while a dark computer starts the app. */
 @media (prefers-color-scheme: dark) { :root:not([data-theme]) { --bg: #161616; } }
-* { box-sizing: border-box; margin: 0; }
+/* Nothing here is wider than its place, so a sideways swipe must not pull a list along and let it spring back. main.tsx helps. */
+* { box-sizing: border-box; margin: 0; overscroll-behavior-x: none; }
 html, body, #root { height: 100%; }
 #root { display: flex; flex-direction: column; }
 #root > main { flex: 1; min-height: 0; }
