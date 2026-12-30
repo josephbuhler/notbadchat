@@ -155,9 +155,6 @@ fn main() {
             if w.label() != "main" {
                 return;
             }
-            if matches!(e, WindowEvent::Focused(_) | WindowEvent::Resized(_)) && ring::wanted(w.app_handle()) {
-                ring::place(w.app_handle());
-            }
             #[cfg(windows)]
             if matches!(e, WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }) {
                 snap::place();
@@ -168,7 +165,6 @@ fn main() {
             {
                 let _ = w.hide();
                 api.prevent_close();
-                ring::place(w.app_handle());
             }
         })
         .build(tauri::generate_context!())

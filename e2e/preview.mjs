@@ -199,7 +199,10 @@ try {
   await button(a, "Open the call").click();
   await button(a, "End").click();
   await b.locator(".call").waitFor({ state: "detached" });
+  await a.locator("nav .person", { hasText: "Priya" }).click();
   await button(b, "Voice").click();
+  await button(a, "Answer").waitFor();
+  await shot(a, "incoming-call-in-another-chat");
   await button(a, "Answer").click();
   await a.locator(".caller", { hasText: /\d:\d\d/ }).waitFor();
   await a.waitForTimeout(1200);

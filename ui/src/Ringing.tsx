@@ -8,10 +8,10 @@ import { colorOf } from "./color";
 import { Avatar } from "./parts";
 
 /** A call that rings: who it is, and the two answers. */
-function Card({ f, video, onAnswer }: { f: Who; video: boolean; onAnswer: (yes: boolean) => void }) {
+function Card({ f, video, size, onAnswer }: { f: Who; video: boolean; size: number; onAnswer: (yes: boolean) => void }) {
   return (
     <div className="ringing" style={colorOf(f.id)} role="alertdialog" aria-label={`${f.name} is calling`}>
-      <div className="row"><Avatar who={f} size={56} /><span className="grow"><b>{f.name}</b><small>Incoming {video ? "video" : "voice"} call</small></span></div>
+      <div className="row"><Avatar who={f} size={size} /><span className="grow"><b>{f.name}</b><small>Incoming {video ? "video" : "voice"} call</small></span></div>
       <div className="row">
         <button className="main" onClick={() => onAnswer(true)}>{video ? <Video /> : <Phone />}Answer</button>
         <button className="danger" onClick={() => onAnswer(false)}><PhoneOff />Decline</button>
@@ -31,7 +31,7 @@ export function Ringing({ friends }: { friends: Friend[] }) {
   const here = useSyncExternalStore(front, () => document.hasFocus() || !isTauri());
   // Not in front, the popup shows the call instead, and one is enough.
   if (c?.phase !== "ringing" || !here) return null;
-  return <Card f={friends.find((x) => x.id === c.peer) ?? unknown(c.peer)} video={c.video} onAnswer={(yes) => (yes ? void acceptCall() : endCall())} />;
+  return <Card f={friends.find((x) => x.id === c.peer) ?? unknown(c.peer)} video={c.video} size={40} onAnswer={(yes) => (yes ? void acceptCall() : endCall())} />;
 }
 
 /** The whole page of the small window that src-tauri/src/ring.rs opens in the corner of the screen. */
@@ -49,7 +49,7 @@ export function Popup({ kind, peer, video }: { kind: string; peer: string; video
     fit();
     return () => o.disconnect();
   }, [f]);
-  return f && <div ref={ref}>{kind === "ring" ? <Card f={f} video={video} onAnswer={popupChoice} /> : <Away f={f} />}</div>;
+  return f && <div ref={ref}>{kind === "ring" ? <Card f={f} video={video} size={56} onAnswer={popupChoice} /> : <Away f={f} />}</div>;
 }
 
 /** The call while the app is minimized or closed to the tray. */

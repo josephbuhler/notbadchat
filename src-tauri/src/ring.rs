@@ -14,6 +14,7 @@ use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewU
 // As wide as .popup in ui/src/styles.css. The page says how high it is.
 const WIDTH: f64 = 344.0;
 const GAP: f64 = 16.0;
+const LOOK_EVERY: Duration = Duration::from_millis(400);
 /// A little longer than ui/src/call.ts rings, in case the page is asleep.
 const RING_FOR: Duration = Duration::from_secs(55);
 
@@ -41,6 +42,9 @@ pub struct Ring {
     silent: AtomicBool,
     popup: tokio::sync::Mutex<Option<(State, WebviewWindow)>>,
     opened: AtomicU32,
+    /// The app that was in front when a call began to ring.
+    #[cfg(target_os = "macos")]
+    before: std::sync::atomic::AtomicI32,
 }
 
 fn set(app: &AppHandle, to: State) {
@@ -51,6 +55,8 @@ fn set(app: &AppHandle, to: State) {
     }
     match &to {
         State::Ringing(call) => {
+            #[cfg(target_os = "macos")]
+            ring.before.store(before::front(), Relaxed);
             play(app, Sound::Ring);
             let (app, call) = (app.clone(), call.clone());
             spawn(async move {
@@ -63,7 +69,7 @@ fn set(app: &AppHandle, to: State) {
         }
         _ => stop(app),
     }
-    place(app);
+    place(app, to);
 }
 
 /// Hears every event before the page does, because a hidden page can be slow to wake up.
@@ -132,6 +138,9 @@ pub async fn popup_choice(app: AppHandle, answer: bool) {
     }
     if answer {
         show(&app);
+    } else {
+        #[cfg(target_os = "macos")]
+        before::back(app.state::<Ring>().before.load(Relaxed));
     }
     let _ = app.emit_to("main", "call-choice", answer);
 }
@@ -147,24 +156,24 @@ pub async fn popup_say(app: AppHandle, window: WebviewWindow, message: Value) {
     let _ = app.emit(if window.label() == "main" { "to-popup" } else { "from-popup" }, message);
 }
 
-/// Whether a call rings or goes on. Without one, moving the window needs no thought about the popup.
-pub fn wanted(app: &AppHandle) -> bool {
-    matches!(*app.state::<Ring>().state.lock().unwrap(), State::Ringing(_) | State::InCall(_))
-}
-
-/// Opens or closes the popup, so that it is there only while it is needed.
-pub fn place(app: &AppHandle) {
+/// Opens and closes the popup for as long as this state lasts. It looks again and again, because a Mac says
+/// nothing when a window is put away. Not on the main thread, where Windows can't open a window.
+fn place(app: &AppHandle, state: State) {
     let app = app.clone();
-    // Not on the main thread: Windows can't open a window from inside its own events.
     spawn(async move {
-        place_now(&app).await;
-        // A Mac takes a moment to put a window away, and says nothing when it is done.
-        tokio::time::sleep(Duration::from_millis(800)).await;
-        place_now(&app).await;
+        let mut unneeded = 0;
+        loop {
+            place_now(&app, &mut unneeded).await;
+            let lasts = matches!(state, State::Ringing(_) | State::InCall(_));
+            if !lasts || *app.state::<Ring>().state.lock().unwrap() != state {
+                return;
+            }
+            tokio::time::sleep(LOOK_EVERY).await;
+        }
     });
 }
 
-async fn place_now(app: &AppHandle) {
+async fn place_now(app: &AppHandle, unneeded: &mut u32) {
     let ring = app.state::<Ring>();
     let mut popup = ring.popup.lock().await;
     let main = app.get_webview_window("main");
@@ -177,7 +186,15 @@ async fn place_now(app: &AppHandle) {
         _ => None,
     };
     if popup.as_ref().map(|p| &p.0) == want.map(|_| &state) {
+        *unneeded = 0;
         return;
+    }
+    // Clicking the popup brings a Mac app to the front. The popup must stay until that click is finished.
+    if want.is_none() && popup.as_ref().is_some_and(|p| p.0 == state) {
+        *unneeded += 1;
+        if *unneeded < 3 {
+            return;
+        }
     }
     if let Some((_, w)) = popup.take() {
         let _ = w.destroy();
@@ -242,6 +259,24 @@ fn fit(w: &WebviewWindow, height: f64) -> tauri::Result<()> {
         w.set_position(PhysicalPosition::new(x, y))?;
     }
     Ok(())
+}
+
+/// A click on the popup makes a Mac put NotBadChat in front. After Decline, the app you were in comes back.
+#[cfg(target_os = "macos")]
+mod before {
+    use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication, NSWorkspace};
+
+    pub fn front() -> i32 {
+        NSWorkspace::sharedWorkspace().frontmostApplication().map_or(0, |a| a.processIdentifier())
+    }
+
+    pub fn back(pid: i32) {
+        if pid != std::process::id() as i32
+            && let Some(a) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        {
+            a.activateWithOptions(NSApplicationActivationOptions::empty());
+        }
+    }
 }
 
 /// Made by scripts/sounds.mjs.

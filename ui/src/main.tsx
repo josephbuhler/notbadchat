@@ -103,6 +103,7 @@ function Main({ me, reload }: { me: Profile; reload: () => void }) {
         </nav>
         <UpdateButton />
         <SideCall friends={friends} />
+        <Ringing friends={friends} />
         <button className="add" onClick={() => setDialog("add")}><UserPlus />Add a friend</button>
         <div className="you"><Avatar who={me} /><b>{me.name}</b><IconButton icon={Gear} label="Settings" onClick={() => setDialog("settings")} /></div>
       </aside>
@@ -119,7 +120,6 @@ function Main({ me, reload }: { me: Profile; reload: () => void }) {
       {dialog === "info" && f && <FriendInfo f={f} onClose={() => setDialog("")} onGone={() => setDialog("")} />}
       <CallScreen friends={friends} me={me} />
       <CallSound />
-      <Ringing friends={friends} />
     </main>
   );
 }
