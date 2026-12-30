@@ -76,7 +76,7 @@
     try {
       const frames = await until("the popup to get a picture", async () => copies.length > from && (await sent()) > 60 && sent(), 30);
       await log("AWAY", { frames, sound: (await stats()).audio - before });
-    } catch (e) { await log("AWAY", { why: String(e.message).slice(0, 80), copies: copies.length - from, state: copies.at(-1)?.connectionState, sound: (await stats()).audio - before }); }
+    } catch (e) { await log("AWAY", { why: String(e.message).slice(0, 80), copies: copies.length - from, state: copies.at(-1)?.connectionState, signaling: copies.at(-1)?.signalingState, mine: copies.at(-1)?.localDescription?.sdp.match(/a=candidate:.*/g), theirs: copies.at(-1)?.remoteDescription?.sdp.match(/a=candidate:.*/g), sound: (await stats()).audio - before }); }
     await wait(6000);
     await invoke("popup_open_app");
     await wait(2000);

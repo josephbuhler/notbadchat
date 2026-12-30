@@ -31,6 +31,13 @@ jobs:
         run: |
           $env:SELFTEST_LOG = "$env:RUNNER_TEMP\selftest.log"; $env:NOTBADCHAT_DIR = "$env:RUNNER_TEMP\data"
           ./e2e/real/window.ps1 (Resolve-Path target/debug/notbadchat-app.exe)
+      - name: Resize it in a chat and in a call
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          cargo build -p notbadchat-devhost
+          $env:SELFTEST_LOG = "$env:RUNNER_TEMP\resize.log"; $env:NOTBADCHAT_DIR = "$env:RUNNER_TEMP\resize"
+          ./e2e/real/resize.ps1 (Resolve-Path target/debug/notbadchat-app.exe)
       - name: Use the title bar
         if: runner.os == 'macOS'
         run: |

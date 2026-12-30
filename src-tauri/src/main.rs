@@ -136,6 +136,8 @@ fn main() {
             #[cfg(feature = "selftest")]
             if _w.label() == "main" {
                 selftest::run(_w, _p);
+            } else {
+                let _ = _w.eval(include_str!("../../e2e/real/copy.js"));
             }
         })
         .setup(|app| {
