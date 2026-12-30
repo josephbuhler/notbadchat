@@ -32,10 +32,11 @@ export const Title = ({ icon: I, children }: { icon: LucideIcon; children: React
 /** The window's own bar stays in reach above whatever is open. */
 export function Modal({ label, onClose, children }: { label: string; onClose: () => void; children: (close: () => void) => ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { ref.current?.showModal(); }, []);
+  // Focus goes to the dialog itself. Its first button is Minimize, which nobody should press by accident.
+  useEffect(() => { ref.current?.showModal(); ref.current?.focus(); }, []);
   const close = () => ref.current?.close();
   return (
-    <dialog ref={ref} onClose={onClose} onMouseDown={(e) => e.target === ref.current && close()} aria-label={label}>
+    <dialog ref={ref} tabIndex={-1} onClose={onClose} onMouseDown={(e) => e.target === ref.current && close()} aria-label={label}>
       <Bar />
       {children(close)}
     </dialog>

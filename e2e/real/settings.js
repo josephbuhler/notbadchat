@@ -28,7 +28,9 @@
     (await until("Claude", () => button("Claude"))).click();
     await show("claude");
     const s = document.querySelector('select[aria-label="Claude and Maya"]'), b = s.getBoundingClientRect();
-    await log(`MENU ${Math.round((screenX + b.left + b.width / 2) * devicePixelRatio)} ${Math.round((screenY + b.top + b.height / 2) * devicePixelRatio)}`);
+    const [x, y] = [b.left + b.width / 2, b.top + b.height / 2].map(Math.round);
+    // On the screen for Windows, and inside the window for a Mac, whose web view counts screenY from elsewhere.
+    await log(`MENU ${Math.round((screenX + x) * devicePixelRatio)} ${Math.round((screenY + y) * devicePixelRatio)} ${x} ${y}`);
     await until("the mouse and keys to choose", async () => Object.values((await friend()).ais).some((x) => x.send === "ask"), 60);
     await log(`CHOSEN ${s.value}`);
     button("Look and sound").click();

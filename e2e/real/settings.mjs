@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { host } from "../lib.mjs";
 
-const [, , app, screen] = process.argv;
+const [, , app, screen] = process.argv, mac = process.platform === "darwin";
 const run = (c) => { try { process.stdout.write(execSync(`${screen} ${c}`, { encoding: "utf8" })); } catch (e) { console.log(`command failed: ${c}\n${e.stdout}${e.stderr}`); } };
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const maya = await host(4831, { NOTBADCHAT_ONLINE: "1" });
@@ -24,9 +24,11 @@ for (const end = Date.now() + 200_000; !ended && Date.now() < end; await wait(20
   for (; done < lines.length; done++) {
     const [what, ...rest] = lines[done].split(" ");
     console.log(lines[done]);
+    // A Mac asks if the friend may use the local network. Its Allow button is over an empty part of this page.
+    if (mac && lines[done] === "PAGE privacy") { run("press 570 339"); await wait(1000); }
     if (what === "PAGE") run(`shot settings-${rest[0]}`);
     if (what === "MENU") {
-      run(`click ${rest.join(" ")}`);
+      run(mac ? `click-in ${rest.slice(2).join(" ")}` : `click ${rest.slice(0, 2).join(" ")}`);
       await wait(1000);
       run("shot settings-menu");
       run("key arrow-down");

@@ -254,6 +254,7 @@ aside .update { margin-bottom: 8px; }
 .chip button:hover:not(:disabled) { background: rgb(0 0 0 / 0.1); }
 
 dialog { border: 0; padding: 0; margin: auto; top: var(--bar); overflow: hidden; color: inherit; background: var(--bg); border-radius: 20px; }
+dialog:focus-visible { outline: none; }
 dialog::backdrop { background: rgb(0 0 0 / 0.6); }
 .dialog { width: 496px; max-width: calc(100vw - 32px); max-height: calc(100vh - var(--bar) - 48px); display: flex; flex-direction: column; }
 /* The title and Close stay put, so the scrollbar starts below them, and it stops before the round corners. */
