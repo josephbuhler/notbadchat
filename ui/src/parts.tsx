@@ -1,6 +1,6 @@
-import { useEffect, useRef, type ReactNode } from "react";
-import { Bot, Hand, Power, Send, ShieldCheck, X, type LucideIcon } from "lucide-react";
-import type { Ai, AiSend, Friend } from "./api";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Bot, Check, ChevronDown, Copy, ShieldCheck, X, type LucideIcon } from "lucide-react";
+import type { Ai, AiLabel, AiSend, Friend } from "./api";
 import { call } from "./api";
 import { Bar } from "./Bar";
 import { aiColor, colorOf } from "./color";
@@ -29,34 +29,94 @@ export const Checked = ({ f }: { f: Friend }) => <span className="checked" role=
 
 export const Title = ({ icon: I, children }: { icon: LucideIcon; children: ReactNode }) => <h3><I />{children}</h3>;
 
-export function Dialog({ title, onClose, head, children }: { title: string; onClose: () => void; head?: Friend; children: ReactNode }) {
+/** The window's own bar stays in reach above whatever is open. */
+export function Modal({ label, onClose, children }: { label: string; onClose: () => void; children: (close: () => void) => ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { ref.current?.showModal(); }, []);
+  const close = () => ref.current?.close();
   return (
-    <dialog ref={ref} onClose={onClose} onMouseDown={(e) => e.target === ref.current && ref.current?.close()} aria-label={title}>
+    <dialog ref={ref} onClose={onClose} onMouseDown={(e) => e.target === ref.current && close()} aria-label={label}>
       <Bar />
-      <div className="dialog">
-        <header className={head?.online ? "them" : ""} style={head && colorOf(head.id)}>
-          {head && <Avatar who={head} size={56} online={head.online} />}
-          <h2>{title}</h2>
-          <IconButton icon={X} label="Close" onClick={() => ref.current?.close()} />
-        </header>
-        <div className="body">{children}</div>
-      </div>
+      {children(close)}
     </dialog>
   );
 }
 
-const CHOICES: [AiSend, string, LucideIcon][] = [["off", "Off", Power], ["ask", "Ask me first", Hand], ["send", "Send freely", Send]];
-export const AiIcon = Bot;
-export function AiChoice({ ai, f }: { ai: Ai; f: Friend }) {
+export function Dialog({ title, onClose, head, children }: { title: string; onClose: () => void; head?: Friend; children: ReactNode }) {
   return (
-    <div className="segment" role="radiogroup" aria-label={`${ai.name} and ${f.name}`} style={aiColor(ai)}>
-      {CHOICES.map(([v, label, I]) => (
-        <button key={v} role="radio" aria-checked={(f.ais[ai.id]?.send ?? "off") === v} onClick={() => void call("set_friend", { id: f.id, ai: ai.id, send: v })}><I />{label}</button>
-      ))}
-    </div>
+    <Modal label={title} onClose={onClose}>
+      {(close) => (
+        <div className="dialog">
+          <header className={head?.online ? "them" : ""} style={head && colorOf(head.id)}>
+            {head && <Avatar who={head} size={56} online={head.online} />}
+            <h2>{title}</h2>
+            <IconButton icon={X} label="Close" onClick={close} />
+          </header>
+          <div className="body">{children}</div>
+        </div>
+      )}
+    </Modal>
   );
+}
+
+/** One setting: what it is on the left, its control on the right. Goes inside a .rows. */
+export const Row = ({ icon, title, note, children }: { icon?: ReactNode; title: ReactNode; note?: ReactNode; children?: ReactNode }) => (
+  <div className="setting">{icon}<span><b>{title}</b>{note && <small>{note}</small>}</span>{children}</div>
+);
+
+/** Shows the new choice at once, and goes back to the saved one if saving fails. */
+function useChoice<T>(saved: T, save: (v: T) => unknown) {
+  const [v, setV] = useState(saved);
+  useEffect(() => setV(saved), [saved]);
+  return [v, (next: T) => { setV(next); void Promise.resolve(save(next)).catch(() => setV(saved)); }] as const;
+}
+
+export function Switch({ label, on, set, disabled }: { label: string; on: boolean; set: (on: boolean) => unknown; disabled?: boolean }) {
+  const [v, choose] = useChoice(on, set);
+  return <input type="checkbox" role="switch" className="switch" aria-label={label} checked={v} disabled={disabled} onChange={(e) => choose(e.target.checked)} />;
+}
+
+export const AiIcon = Bot;
+export const AiAvatar = ({ ai }: { ai: AiLabel }) => <span className="avatar ai" style={aiColor(ai)} aria-hidden><AiIcon /></span>;
+
+export function useAis() {
+  const [ais, setAis] = useState<Ai[]>([]);
+  const load = () => call<Ai[]>("ais").then(setAis, () => {});
+  useEffect(() => void load(), []);
+  return [ais, load] as const;
+}
+
+const CHOICES: [AiSend, string][] = [["off", "Off"], ["ask", "Ask me first"], ["send", "Send freely"]];
+export function AiChoice({ ai, f }: { ai: Ai; f: Friend }) {
+  const [v, choose] = useChoice<AiSend>(f.ais[ai.id]?.send ?? "off", (send) => call("set_friend", { id: f.id, ai: ai.id, send }));
+  return (
+    <label className={v === "off" ? "pick off" : "pick"}>
+      <select aria-label={`${ai.name} and ${f.name}`} value={v} onChange={(e) => choose(e.target.value as AiSend)}>
+        {CHOICES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+      </select>
+      <ChevronDown />
+    </label>
+  );
+}
+
+async function copy(text: string) {
+  try { await navigator.clipboard.writeText(text); return; } catch { /* Older web views need the fallback. */ }
+  const t = document.createElement("textarea");
+  t.value = text;
+  (document.querySelector("dialog[open]") ?? document.body).append(t);
+  t.select();
+  document.execCommand("copy");
+  t.remove();
+}
+
+export function CopyButton({ text, label, main }: { text: string; label: string; main?: boolean }) {
+  const [done, setDone] = useState(false);
+  useEffect(() => {
+    if (!done) return;
+    const t = setTimeout(() => setDone(false), 2000);
+    return () => clearTimeout(t);
+  }, [done]);
+  return <button className={main ? "main" : ""} disabled={!text} onClick={() => void copy(text).then(() => setDone(true))}>{done ? <Check /> : <Copy />}{done ? "Copied" : label}</button>;
 }
 
 export const Fail = ({ text }: { text: string }) => (text ? <p className="error" role="alert">{text}</p> : null);

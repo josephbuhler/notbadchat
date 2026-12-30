@@ -77,14 +77,15 @@ try {
   assert.equal(await b.getByRole("img", { name: "You checked that this is Joe" }).count(), 0, "each side checks for itself");
 
   await button(a, "Settings").click();
+  await button(a, "Privacy").click();
   const hide = a.getByLabel("Hide my IP address from friends");
   assert.equal(await hide.isChecked(), false);
   await hide.click();
-  await a.waitForFunction(() => { const i = [...document.querySelectorAll("label.check")].find((l) => l.textContent.startsWith("Hide my IP"))?.querySelector("input"); return i.checked && !i.disabled; });
+  await a.waitForFunction(() => { const i = document.querySelector('[aria-label="Hide my IP address from friends"]'); return i.checked && !i.disabled; });
   await until("Maya to come back", async () => (await hosts[0].api("friends"))[0].online);
   await a.waitForTimeout(500);
   await a.screenshot({ path: join(shots, "23-hide-ip.png") });
-  await button(a, "How it works and who sees what").click();
+  await a.getByRole("button", { name: "How it works and who sees what" }).click();
   await a.getByText("Not your IP address, unless they saw it before you hid it.").waitFor();
   await a.setViewportSize({ width: 1040, height: 1240 });
   await a.waitForTimeout(400);
@@ -110,6 +111,7 @@ try {
     await button(from, "Chats").click();
     if (from === a) {
       await button(a, "Settings").click();
+      await button(a, "Privacy").click();
       assert.ok(await hide.isDisabled(), "not during a call");
       await button(a, "Close").click();
     }

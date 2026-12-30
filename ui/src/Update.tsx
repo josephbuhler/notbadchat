@@ -1,8 +1,8 @@
-import { CircleArrowUp, RefreshCw, RotateCw } from "lucide-react";
+import { RefreshCw, RotateCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { checkUpdate, errorText, installUpdate, onEvent, updateInfo, type UpdateInfo } from "./api";
 import { useCall } from "./call";
-import { Fail, Title } from "./parts";
+import { Fail, Row } from "./parts";
 
 function useUpdate() {
   const [info, setInfo] = useState<UpdateInfo | null>(null);
@@ -38,11 +38,13 @@ export function Updates() {
   };
   if (!info) return null;
   return (
-    <section className="stack">
-      <Title icon={CircleArrowUp}>Updates</Title>
-      <p>{info.ready ? `Version ${info.ready} is ready. You have ${info.version}.` : newest ? `Version ${info.version} is the newest.` : `You have version ${info.version}.`}</p>
-      {info.ready ? <UpdateButton /> : <button type="button" disabled={busy} onClick={() => void check()}><RefreshCw />{busy ? "Checking" : "Check for updates"}</button>}
+    <>
+      <div className="rows">
+        <Row title={info.ready ? `Version ${info.ready} is ready` : newest ? `Version ${info.version} is the newest` : `Version ${info.version}`} note={info.ready ? `You have ${info.version}.` : "New versions download by themselves."}>
+          {info.ready ? <UpdateButton /> : <button type="button" disabled={busy} onClick={() => void check()}><RefreshCw />{busy ? "Checking" : "Check for updates"}</button>}
+        </Row>
+      </div>
       <Fail text={error} />
-    </section>
+    </>
   );
 }

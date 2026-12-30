@@ -39,6 +39,7 @@
     const link = (await until("the link", () => api("invite").catch(() => null))).link;
     await log(`AFTER ${JSON.stringify({ name: me.name, kept: localStorage.getItem("kept"), link, ais: (await api("ais")).length })}`);
     document.querySelector('[aria-label="Settings"]').click();
+    (await until("the Updates page", () => button("Updates"))).click();
     (await until("the check button", () => button("Check for updates"))).click();
     await until("no newer version", () => /Version [\d.]+ is the newest/.test(document.body.innerText), 30);
     await log("DONE");
