@@ -2,10 +2,10 @@
 //! The window around the core: commands, notifications, tray, and camera permission.
 #[cfg(feature = "selftest")]
 mod selftest;
+mod update;
 
 use notbadchat_core::{Node, Options, default_dir};
 use serde_json::Value;
-use std::time::Duration;
 use tauri::{
     AppHandle, Emitter, Manager, RunEvent, State, WindowEvent,
     async_runtime::block_on,
@@ -14,7 +14,7 @@ use tauri::{
 use tauri_plugin_notification::NotificationExt;
 
 /// The core, or the reason it could not start, which the window then shows.
-struct Core(Result<Node, String>);
+pub struct Core(Result<Node, String>);
 
 #[tauri::command]
 async fn api(core: State<'_, Core>, cmd: String, args: Value) -> Result<Value, String> {
@@ -105,6 +105,8 @@ fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(update::Ready::default())
         // Only NotBadChat's own page runs in this window, so calls do not need a second question.
         .on_permission_request(|_, kind| match kind {
             PermissionKind::Camera | PermissionKind::Microphone => PermissionResponse::Allow,
@@ -113,6 +115,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             api,
             cli_path,
+            update::update_info,
+            update::update_check,
+            update::update_install,
             #[cfg(feature = "selftest")]
             selftest::selftest_log,
             #[cfg(feature = "selftest")]
@@ -130,6 +135,7 @@ fn main() {
             app.manage(Core(core.map_err(|e| e.to_string())));
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             tray(app)?;
+            tauri::async_runtime::spawn(update::watch(app.handle().clone()));
             Ok(())
         })
         .on_window_event(|w, e| {
@@ -144,12 +150,7 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("NotBadChat could not start");
     app.run(|app, e| match e {
-        RunEvent::Exit => {
-            if let Ok(node) = &app.state::<Core>().0 {
-                // Tell friends we left, but never hang on the way out.
-                let _ = block_on(async { tokio::time::timeout(Duration::from_secs(2), node.close()).await });
-            }
-        }
+        RunEvent::Exit => update::leave(app),
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => show(app),
         _ => {}

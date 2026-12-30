@@ -5,6 +5,7 @@ import { aiColor } from "./color";
 import { Avatar, AiChoice, AiIcon, Dialog, Fail, Title } from "./parts";
 import { setMode, useMode, type Mode } from "./theme";
 import { ProfileForm } from "./Setup";
+import { Updates } from "./Update";
 
 async function copy(text: string) {
   try { await navigator.clipboard.writeText(text); return; } catch { /* Older web views need the fallback. */ }
@@ -210,6 +211,7 @@ export function Settings({ me, friends, onClose, onSaved }: { me: Profile; frien
         {saved && <small>Saved to {saved}</small>}
         <Fail text={error} />
       </form>
+      <Updates />
     </Dialog>
   );
 }

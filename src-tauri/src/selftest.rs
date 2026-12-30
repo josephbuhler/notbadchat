@@ -1,12 +1,23 @@
 //! Runs a script in the window and writes what it reports to a file. Only in a "selftest" build.
-use std::{env, fs, io::Write};
+use std::{env, fs, io::Write, path::PathBuf};
 use tauri::{
-    Webview, WebviewWindow,
+    Manager, Webview, WebviewWindow,
     webview::{PageLoadEvent, PageLoadPayload},
 };
 
+/// Where the update test writes. A path and not a setting, because an installer starts the new version
+/// without the settings the old one had.
+fn update_log() -> Option<PathBuf> {
+    Some(env::temp_dir().join("notbadchat-update.log")).filter(|p| p.exists())
+}
+
 pub fn run(w: &Webview, p: &PageLoadPayload<'_>) {
     if !matches!(p.event(), PageLoadEvent::Finished) {
+        return;
+    }
+    if update_log().is_some() {
+        selftest_log(format!("VERSION {}", w.app_handle().package_info().version));
+        let _ = w.eval(include_str!("../../e2e/real/update.js"));
         return;
     }
     let config = serde_json::json!({
@@ -20,7 +31,7 @@ pub fn run(w: &Webview, p: &PageLoadPayload<'_>) {
 
 #[tauri::command]
 pub fn selftest_log(text: String) {
-    let path = env::var_os("SELFTEST_LOG").expect("SELFTEST_LOG names the file");
+    let path = update_log().or_else(|| env::var_os("SELFTEST_LOG").map(PathBuf::from)).expect("SELFTEST_LOG names the file");
     let mut f = fs::OpenOptions::new().create(true).append(true).open(path).expect("the log opens");
     let _ = writeln!(f, "{text}");
 }

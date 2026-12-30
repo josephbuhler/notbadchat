@@ -1,0 +1,97 @@
+name: Updates
+# An installed old version finds, checks and installs a new one on real machines, with a key made for this
+# run only. The first job tries the script that makes the real key.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  key:
+    runs-on: windows-11-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      # The same Windows PowerShell that a new computer has.
+      - shell: powershell
+        run: |
+          $out = (Get-Content -Raw scripts/update-key.ps1 | Invoke-Expression) *>&1 | Out-String
+          $out
+          $dir = "$HOME\NotBadChat update key"
+          if ((Get-Content -Raw "$dir\notbadchat.key.pub").Trim() -ne (Get-Clipboard).Trim()) { throw 'the public key was not copied' }
+          $private = (Get-Content -Raw "$dir\notbadchat.key").Trim()
+          if ($private.Length -lt 100 -or $out.Contains($private)) { throw 'the private key is missing or was shown' }
+          'hello' | Set-Content signed.txt
+          npx --yes @tauri-apps/cli@2.13.1 signer sign --private-key-path "$dir\notbadchat.key" --password '""' signed.txt | Out-Null
+          if (-not (Test-Path signed.txt.sig)) { throw 'the key does not sign' }
+
+  update:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel, windows-11-arm, windows-latest]
+    defaults: { run: { shell: bash } }
+    env: { CI: "true" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: Swatinem/rust-cache@v2
+        with: { key: "${{ runner.os }}-${{ runner.arch }}" }
+      - run: npm ci
+      - run: rustc -vV && node scripts/sidecar.mjs --debug
+      - name: Build an old version and a new one
+        run: |
+          npx tauri signer generate --ci -w "$RUNNER_TEMP/k.key" > /dev/null
+          mkdir -p site old
+          for v in 0.9.0 0.9.1; do
+            node -e '
+              const [v, pub] = process.argv.slice(1);
+              console.log(JSON.stringify({ version: v, plugins: { updater: { pubkey: require("fs").readFileSync(pub, "utf8").trim(),
+                endpoints: ["http://127.0.0.1:8765/latest.json"], dangerousInsecureTransportProtocol: true } } }));
+            ' $v "$RUNNER_TEMP/k.key.pub" > test.json
+            [ "$RUNNER_OS" = macOS ] && b=app || b=nsis
+            npx tauri build --debug --features selftest --config test.json --bundles $b
+            to=$([ $v = 0.9.0 ] && echo old || echo site)
+            if [ $b = app ]; then COPYFILE_DISABLE=1 tar -czf $to/update.app.tar.gz -C target/debug/bundle/macos NotBadChat.app
+            else mv target/debug/bundle/nsis/*_${v}_*.exe $to/update-setup.exe; fi
+          done
+          f=$(ls site/update*)
+          TAURI_SIGNING_PRIVATE_KEY=$(cat "$RUNNER_TEMP/k.key") TAURI_SIGNING_PRIVATE_KEY_PASSWORD= npx tauri signer sign --app-version 0.9.1 $f > /dev/null
+          node scripts/latest.mjs "$(cat "$RUNNER_TEMP/k.key.pub")" 0.9.1 http://127.0.0.1:8765 site "$RUNNER_OS-$RUNNER_ARCH=$(basename $f)" > site/latest.json
+          cat site/latest.json
+      - name: Install the old version and let it update itself
+        run: |
+          (cd site && node -e '
+            const fs = require("fs");
+            require("http").createServer((q, r) => { console.log(q.url); fs.createReadStream("." + q.url).on("error", () => r.writeHead(404).end()).pipe(r); }).listen(8765, "127.0.0.1");
+          ' > ../server.log 2>&1 &)
+          log=$(node -p 'require("path").join(require("os").tmpdir(), "notbadchat-update.log")')
+          : > "$log"
+          if [ "$RUNNER_OS" = macOS ]; then
+            source .github/shot.sh
+            tar -xzf old/update.app.tar.gz -C /Applications
+            # A real download is marked like this, and Open Anyway clears it for this copy only.
+            open /Applications/NotBadChat.app
+          else
+            old/update-setup.exe //S
+            app="$LOCALAPPDATA/NotBadChat"
+            for _ in $(seq 60); do [ -f "$app/notbadchat-app.exe" ] && [ -f "$app/notbadchat.exe" ] && break; sleep 1; done; sleep 3
+            ("$app/notbadchat-app.exe" > /dev/null 2>&1 &)
+            # An AI that is waiting for messages must not block the update.
+            for _ in $(seq 90); do grep -q '^KEY' "$log" && break; sleep 1; done
+            ("$app/notbadchat.exe" --key "$(grep '^KEY' "$log" | cut -d' ' -f2 | tr -d '\r')" watch > /dev/null 2>&1 &)
+          fi
+          for _ in $(seq 100); do grep -qE '^(DONE|FAIL)' "$log" && break; sleep 2; done
+          cat "$log" server.log
+          if [ "$RUNNER_OS" = macOS ]; then
+            shot updated
+            codesign --verify --deep --strict --verbose=2 /Applications/NotBadChat.app
+            xattr -r /Applications/NotBadChat.app | sort | uniq -c
+          fi
+          grep -q '^VERSION 0.9.0' "$log"; grep -q '^VERSION 0.9.1' "$log"; grep -q '^DONE' "$log"
+          link() { grep "^$1" "$log" | grep -o 'notbadchat://[^"]*'; }
+          [ "$(link BEFORE)" = "$(link AFTER)" ]
+          grep '^AFTER' "$log" | grep '"name":"Sam"' | grep '"kept":"yes"' | grep -q '"ais":2'

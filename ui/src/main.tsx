@@ -9,6 +9,7 @@ import { assignColors, colorOf } from "./color";
 import { AddFriend, FriendInfo, Settings } from "./Dialogs";
 import { Avatar, Brand, Fail, IconButton } from "./parts";
 import { Setup } from "./Setup";
+import { UpdateButton } from "./Update";
 import "./theme";
 import "@fontsource-variable/mona-sans/wdth.css";
 import "./styles.css";
@@ -93,6 +94,7 @@ function Main({ me, reload }: { me: Profile; reload: () => void }) {
             </button>
           ))}
         </nav>
+        <UpdateButton />
         <button className="add" onClick={() => setDialog("add")}><UserPlus />Add a friend</button>
       </aside>
       {f ? <Chat key={f.id} f={f} me={me.name} onInfo={() => setDialog("info")} /> : (
