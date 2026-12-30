@@ -1,0 +1,41 @@
+name: Branches
+# Deletes each branch once all of its work is in main. Run it by hand to also delete branches that were given up.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      also:
+        description: Branches to delete although they are not in main, with spaces between
+        default: ""
+permissions:
+  contents: write
+  pull-requests: read
+concurrency: branches
+jobs:
+  clean:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ALSO: ${{ inputs.also }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - run: |
+          git for-each-ref --format='%(objectname) %(refname:strip=3)' refs/remotes/origin > all
+          while read -r sha name; do
+            case "$name" in main|HEAD) continue ;; esac
+            if git merge-base --is-ancestor "$sha" origin/main; then why="in main"
+            elif [[ " $ALSO " == *" $name "* ]]; then why="given up"
+            # A pull request that was squashed into main, with nothing added to the branch since.
+            elif [ -n "$(gh api -X GET "repos/$GH_REPO/pulls" -f state=closed -f head="${GH_REPO%/*}:$name" --jq ".[] | select(.merged_at and .base.ref == \"main\" and .head.sha == \"$sha\") | .number" < /dev/null)" ]; then why="merged by a pull request"
+            else echo "Kept $name, its work is not in main"; continue; fi
+            # Not if someone pushed to it, or deleted it, in the meantime.
+            now=$(git ls-remote origin "refs/heads/$name" < /dev/null | cut -f1)
+            [ "$now" = "$sha" ] || { echo "Kept $name, it just changed"; continue; }
+            gh api -X DELETE "repos/$GH_REPO/git/refs/heads/$name" < /dev/null
+            echo "Deleted $name at $sha, $why"
+          done < all
