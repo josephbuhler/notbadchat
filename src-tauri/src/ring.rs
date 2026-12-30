@@ -320,10 +320,10 @@ fn stop(app: &AppHandle) {
 
 /// For the test on real machines.
 #[cfg(any(windows, target_os = "macos"))]
-fn heard(_s: Option<Sound>, _ok: bool) {
+fn heard(_s: Option<Sound>, _ok: bool, _asked: std::time::Instant) {
     #[cfg(feature = "selftest")]
     if let Some(s) = _s {
-        crate::selftest::selftest_log(format!("SOUND {} bytes, {}", s.wav().len(), if _ok { "playing" } else { "refused" }));
+        crate::selftest::selftest_log(format!("SOUND {} bytes, {} after {} ms", s.wav().len(), if _ok { "playing" } else { "refused" }, _asked.elapsed().as_millis()));
     }
 }
 
@@ -334,6 +334,7 @@ mod speaker {
     use windows::{Win32::Media::Audio::*, core::PCWSTR};
 
     pub fn play(_: &AppHandle, s: Option<Sound>) {
+        let asked = std::time::Instant::now();
         unsafe {
             let ok = match s {
                 Some(s) => {
@@ -342,35 +343,72 @@ mod speaker {
                 }
                 None => PlaySoundW(PCWSTR::null(), None, SND_FLAGS(0)),
             };
-            heard(s, ok.as_bool());
+            heard(s, ok.as_bool(), asked);
         }
     }
 }
 
+/// On a thread of its own: a Mac can take minutes to start its speakers when something is wrong with them,
+/// and the app must not wait for that.
 #[cfg(target_os = "macos")]
 mod speaker {
     use super::*;
-    use objc2::{AnyThread, rc::Retained};
+    use objc2::{AnyThread, rc::autoreleasepool};
     use objc2_app_kit::NSSound;
     use objc2_foundation::NSData;
-    use std::cell::RefCell;
+    use std::{
+        sync::{
+            LazyLock,
+            mpsc::{Receiver, RecvTimeoutError, Sender, channel},
+        },
+        thread,
+    };
 
-    thread_local!(static PLAYING: RefCell<Option<Retained<NSSound>>> = const { RefCell::new(None) });
+    static TO: LazyLock<Sender<Option<Sound>>> = LazyLock::new(|| {
+        let (to, from) = channel();
+        thread::spawn(move || run(from));
+        to
+    });
 
-    pub fn play(app: &AppHandle, s: Option<Sound>) {
-        let _ = app.run_on_main_thread(move || {
-            let next = s.and_then(|s| {
-                let sound = NSSound::initWithData(NSSound::alloc(), &NSData::with_bytes(s.wav()))?;
-                sound.setLoops(s.repeats());
-                Some(sound)
-            });
-            if let Some(old) = PLAYING.replace(next.clone()) {
-                old.stop();
+    pub fn play(_: &AppHandle, s: Option<Sound>) {
+        let _ = TO.send(s);
+    }
+
+    fn run(from: Receiver<Option<Sound>>) {
+        let mut next = from.recv().ok();
+        while let Some(mut s) = next {
+            // Only the last wish counts, if several came while the speakers were starting.
+            while let Ok(later) = from.try_recv() {
+                s = later;
             }
-            if let Some(sound) = next {
-                heard(s, sound.play());
+            next = match s {
+                Some(s) => autoreleasepool(|_| sound(s, &from)),
+                None => from.recv().ok(),
+            };
+        }
+    }
+
+    /// Plays until the next wish comes, and returns that.
+    fn sound(s: Sound, from: &Receiver<Option<Sound>>) -> Option<Option<Sound>> {
+        let Some(sound) = NSSound::initWithData(NSSound::alloc(), &NSData::with_bytes(s.wav())) else {
+            return from.recv().ok();
+        };
+        let length = Duration::from_secs_f64(sound.duration());
+        let asked = std::time::Instant::now();
+        heard(Some(s), sound.play(), asked);
+        loop {
+            match from.recv_timeout(length) {
+                Err(RecvTimeoutError::Timeout) if s.repeats() => {
+                    sound.stop();
+                    sound.play();
+                }
+                Err(RecvTimeoutError::Timeout) => return from.recv().ok(),
+                got => {
+                    sound.stop();
+                    return got.ok();
+                }
             }
-        });
+        }
     }
 }
 
