@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { call, errorText, type Friend, type Half } from "./api";
 import { dropCall } from "./call";
 import { colorOf } from "./color";
-import { AiAvatar, AiChoice, AiIcon, CopyButton, Dialog, Fail, Row, Switch, Title, useAis } from "./parts";
+import { AiAvatar, AiChoice, AiIcon, CopyButton, Dialog, Fail, IconButton, IpNote, Row, Switch, Title, useAis } from "./parts";
 
 export function AddFriend({ onClose, onAdded }: { onClose: () => void; onAdded: (id: string) => void }) {
   const [mine, setMine] = useState("");
@@ -20,10 +20,10 @@ export function AddFriend({ onClose, onAdded }: { onClose: () => void; onAdded: 
       <section className="stack">
         <Title icon={Link}>Send them your link</Title>
         <p>Text or email it to them. They paste it in NotBadChat, then you accept.</p>
-        <input readOnly value={mine} aria-label="Your invite link" onFocus={(e) => e.target.select()} />
         <div className="row">
-          <CopyButton main text={mine} label="Copy link" />
-          <button onClick={() => void invite(true)}><RefreshCw />Make a new link</button>
+          <input readOnly className="grow" value={mine} aria-label="Your invite link" onFocus={(e) => e.target.select()} />
+          <CopyButton icon text={mine} label="Copy link" />
+          <IconButton icon={RefreshCw} label="Make a new link" onClick={() => void invite(true)} />
         </div>
         <small>A new link stops the old one from working. Anyone you declined or removed needs a new one.</small>
       </section>
@@ -31,8 +31,9 @@ export function AddFriend({ onClose, onAdded }: { onClose: () => void; onAdded: 
         <Title icon={Download}>Got a link from them?</Title>
         <div className="row">
           <input className="grow" aria-label="Friend's link" placeholder="Paste it here" value={theirs} onChange={(e) => setTheirs(e.target.value)} />
-          <button className="main" disabled={!theirs.trim()}><Plus />Add</button>
+          <button className="main" disabled={!theirs.trim()}><Plus />Agree and add</button>
         </div>
+        <IpNote />
         <Fail text={error} />
       </form>
     </Dialog>

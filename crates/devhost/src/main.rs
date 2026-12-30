@@ -1,5 +1,6 @@
 //! `notbadchat-devhost <port> <data-dir> <ui-dir>`: the real core and the real screens in a browser.
-//! `notbadchat-devhost relay`: a relay on this computer. Give its address to the others as TEST_RELAY.
+//! `notbadchat-devhost relay`: a relay on this computer. Give what it prints to the others as TEST_RELAY.
+//! TEST_NO_DIRECT is a network that lets no direct connection through.
 use anyhow::Result;
 use axum::{
     Json, Router,
@@ -8,7 +9,7 @@ use axum::{
     response::{IntoResponse, Sse, sse::Event},
     routing::{get, post},
 };
-use iroh::{RelayMode, endpoint::Builder, tls::CaTlsConfig};
+use iroh::{RelayConfig, RelayMode, endpoint::Builder, tls::CaTlsConfig};
 use notbadchat_core::{Node, Options};
 use serde_json::{Value, json};
 use std::path::{Component, Path, PathBuf};
@@ -21,12 +22,12 @@ struct App(Node, PathBuf);
 async fn main() -> Result<()> {
     let a: Vec<String> = std::env::args().collect();
     if a[1] == "relay" {
-        let (_, url, _server) = iroh::test_utils::run_relay_server().await?;
-        println!("{url}");
+        let (map, url, _server) = iroh::test_utils::run_relay_server().await?;
+        println!("{}", serde_json::to_string(&*map.get(&url).unwrap())?);
         return Ok(std::future::pending().await);
     }
-    let relay = std::env::var("TEST_RELAY").ok().and_then(|url| url.parse().ok());
-    let node = Node::open(Options { dir: a[2].clone().into(), local_only: std::env::var_os("NOTBADCHAT_ONLINE").is_none(), network: relay.is_some().then_some(any_certificate), relays: relay.map(|url| RelayMode::custom([url])) }).await?;
+    let relay = std::env::var("TEST_RELAY").ok().map(|r| serde_json::from_str::<RelayConfig>(&r)).transpose()?;
+    let node = Node::open(Options { dir: a[2].clone().into(), local_only: std::env::var_os("NOTBADCHAT_ONLINE").is_none(), network: relay.is_some().then_some(if std::env::var_os("TEST_NO_DIRECT").is_some() { no_direct_way } else { any_certificate }), relays: relay.map(|r| RelayMode::Custom(r.into())) }).await?;
     let app = Router::new()
         .route("/api", post(api))
         .route("/events", get(events))
@@ -38,6 +39,9 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
+fn no_direct_way(b: Builder) -> Builder {
+    any_certificate(b).clear_ip_transports()
+}
 fn any_certificate(b: Builder) -> Builder {
     b.ca_tls_config(CaTlsConfig::insecure_skip_verify())
 }

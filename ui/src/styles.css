@@ -25,7 +25,8 @@
 }
 /* No white flash while a dark computer starts the app. */
 @media (prefers-color-scheme: dark) { :root:not([data-theme]) { --bg: #161616; } }
-* { box-sizing: border-box; margin: 0; }
+/* Nothing here is wider than its place, so a sideways swipe must not pull a list along and let it spring back. main.tsx helps. */
+* { box-sizing: border-box; margin: 0; overscroll-behavior-x: none; }
 html, body, #root { height: 100%; }
 #root { display: flex; flex-direction: column; }
 #root > main { flex: 1; min-height: 0; }
@@ -153,6 +154,8 @@ aside .update { margin-bottom: 8px; }
 .request .main, .request .main:hover:not(:disabled) { background: var(--black); color: #ffffff; }
 .request small, .request b { overflow-wrap: anywhere; }
 .request button { flex: 1; min-width: 0; padding: 0 8px; border-color: var(--black); }
+.request .row { flex-direction: column; align-items: stretch; }
+.request .row button { flex: none; }
 .request button:hover:not(:disabled) { background: rgb(0 0 0 / 0.1); }
 .hits ~ nav { display: none; }
 .you { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
@@ -176,6 +179,8 @@ aside .update { margin-bottom: 8px; }
 .name { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .checked { display: flex; flex: none; }
 .checked svg.lucide { width: 22px; height: 22px; }
+.noway { flex: none; padding: 16px; border-bottom: 1px solid var(--line); }
+.noway ul { margin: 0; padding-left: 20px; }
 .status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .status .dot { display: inline-block; margin-right: 6px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; border: 2px solid currentColor; flex: none; }
@@ -269,6 +274,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.6); }
 .routes i { background: var(--ink); color: var(--on-ink); border-radius: 18px 18px 0 18px; }
 .routes i:last-child { background: var(--fill); color: var(--ink); border-radius: 0 18px 18px 18px; }
 .routes em { border: 2px dashed var(--edge); line-height: 32px; border-radius: 18px; color: var(--quiet); }
+.routes small { width: 104px; flex: none; }
 .routes hr { flex: 1; border: 0; border-top: 2px solid var(--edge); }
 .sees { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 16px; margin: 8px 0; }
 .sees li { display: flex; gap: 16px; }
@@ -418,8 +424,6 @@ button.setting > svg:last-child { color: var(--quiet); }
 @media (max-width: 760px) {
   .app { grid-template-columns: 216px minmax(0, 1fr); }
   .msg { max-width: calc(100% - 80px); }
-  .request .row { flex-direction: column; align-items: stretch; }
-  .request button { flex: none; }
   .setup { grid-template-columns: minmax(0, 1fr) 376px; }
   .who b { font-size: 20px; }
   .top button:not(.who):not(.icon) { padding: 0 12px; }

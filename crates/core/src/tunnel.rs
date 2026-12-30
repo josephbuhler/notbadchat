@@ -1,12 +1,11 @@
-//! A way through for calls when two homes have no direct path.
+//! The way calls take.
 //!
-//! The window's call engine sends its already encrypted packets to a socket on this computer. We carry
-//! them over the same connection chat uses, which can go through a public relay. The friend's app hands
-//! them to its own call engine. To both engines it looks like one more address to try, and the last choice.
-use crate::node::Inner;
+//! The window's call engine sends its already encrypted packets to a socket on this computer. We carry them over
+//! the direct connection chat uses, and the friend's app hands them to its own call engine. Both engines are told
+//! no other address, so a call shows ours to nobody but the friend and asks no server for it.
+use crate::{net::Peer, node::Inner};
 use anyhow::{Context, Result};
 use bytes::Bytes;
-use iroh::endpoint::Connection;
 use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket as StdUdp},
@@ -117,10 +116,11 @@ impl Inner {
                     }
                     *engine.lock().unwrap_or_else(|e| e.into_inner()) = Some(from);
                     let Some(inner) = inner.upgrade() else { return };
-                    let Some(conn) = inner.connection(&peer) else { continue };
-                    let Some(max) = conn.max_datagram_size() else { continue };
+                    // Asked for each packet: only while it is direct.
+                    let Some(peer) = inner.peer(&peer) else { continue };
+                    let Some(max) = peer.conn.max_datagram_size() else { continue };
                     for p in packets(tag, n.fetch_add(1, Ordering::Relaxed), &buf[..len], max) {
-                        let _ = conn.send_datagram(p);
+                        let _ = peer.conn.send_datagram(p);
                     }
                 }
             }
@@ -149,9 +149,9 @@ impl Inner {
     }
 
     /// Hands packets from this friend to the call engine, for the call that is open and no other.
-    pub async fn carry_calls(self: Arc<Self>, id: String, conn: Connection) {
-        while let Ok(d) = conn.read_datagram().await {
-            if d.len() <= HEAD || d.len() > MAX_PACKET {
+    pub async fn carry_calls(self: Arc<Self>, id: String, peer: Peer) {
+        while let Ok(d) = peer.conn.read_datagram().await {
+            if !peer.second && !peer.direct() || d.len() <= HEAD || d.len() > MAX_PACKET {
                 continue;
             }
             self.with_tunnel(|t| {

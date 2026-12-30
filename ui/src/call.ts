@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { call, errorText, onPopup, tellCall, tellPopup, type AppEvent, type State } from "./api";
+import { call, errorText, onPopup, tellCall, tellPopup, type AppEvent } from "./api";
 
 type Phase = "calling" | "ringing" | "connecting" | "live" | "ended";
 export interface CallView {
@@ -10,10 +10,9 @@ export interface CallView {
   local: MediaStream | null; remote: MediaStream | null;
 }
 
-const ICE: RTCConfiguration = {
-  bundlePolicy: "max-bundle",
-  iceServers: [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }],
-};
+/** No server is asked for our address, and the core takes the addresses out of what both sides send. The only way
+    left is the tunnel through the direct connection to the friend. See crates/core/src/tunnel.rs. */
+const ICE: RTCConfiguration = { bundlePolicy: "max-bundle", iceServers: [] };
 const RING_FOR = 45_000;
 const CONNECT_FOR = 25_000;
 
@@ -47,13 +46,13 @@ function clean() {
   if (view) void call("close_tunnel", { call: view.id }).catch(() => {});
 }
 
-/** Adds the way through our own connection to the friend, for homes with no direct path. It ranks last, so a direct path wins. */
+/** Adds the way through our own direct connection to the friend. */
 async function addTunnel(p: RTCPeerConnection, peer: string, id: string) {
   try {
     const { ip, port } = await call<{ ip: string; port: number }>("open_tunnel", { id: peer, call: id });
     if (view?.id !== id) return void call("close_tunnel", { call: id });
     await p.addIceCandidate({ candidate: `candidate:1 1 udp 1 ${ip} ${port} typ host`, sdpMLineIndex: 0 });
-  } catch { /* The direct ways may still work. */ }
+  } catch { /* The call says that it can't get through. */ }
 }
 
 /** Reads the current phase afresh, since it can change during any await. */
@@ -90,12 +89,8 @@ async function media(video: boolean) {
   }
 }
 
-/** Someone who hides their IP address asks no STUN server. The core takes the addresses out of what both sides
-    send, so the only way left is the tunnel. See crates/core/src/hide.rs. */
-const servers = async () => ((await call<State>("state")).hide_ip ? { ...ICE, iceServers: [] } : ICE);
-
-function connection(id: string, local: MediaStream, ice: RTCConfiguration) {
-  const p = new RTCPeerConnection(ice);
+function connection(id: string, local: MediaStream) {
+  const p = new RTCPeerConnection(ICE);
   const remote = new MediaStream();
   local.getTracks().forEach((t) => p.addTrack(t, local));
   p.ontrack = (e) => {
@@ -155,11 +150,10 @@ export async function startCall(peer: string, video: boolean) {
   tell("on");
   set({});
   try {
-    const ice = await servers();
     const local = await media(video);
     if (!isNow(id, "calling")) return local.getTracks().forEach((t) => t.stop());
     set({ local, hasCamera: local.getVideoTracks().length > 0 });
-    const p = (pc = connection(id, local, ice));
+    const p = (pc = connection(id, local));
     if (video && !local.getVideoTracks().length) p.addTransceiver("video", { direction: "recvonly" });
     await p.setLocalDescription(await p.createOffer());
     const sdp = await gathered(p);
@@ -184,12 +178,11 @@ export async function acceptCall() {
   set({ phase: "connecting" });
   connectBy(id);
   try {
-    const ice = await servers();
     const local = await media(video);
     if (!isNow(id, "connecting")) return local.getTracks().forEach((t) => t.stop());
     set({ local, hasCamera: local.getVideoTracks().length > 0 });
     connectBy(id);
-    const p = (pc = connection(id, local, ice));
+    const p = (pc = connection(id, local));
     await p.setRemoteDescription({ type: "offer", sdp });
     await p.setLocalDescription(await p.createAnswer());
     void addTunnel(p, view.peer, id);

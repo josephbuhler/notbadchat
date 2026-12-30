@@ -1,4 +1,5 @@
-// Hiding an IP address, and checking a friend, on the real screens and with a real relay on this computer.
+// Who may see an IP address, what the app says without a direct connection, and checking a friend. On the real
+// screens and with a real relay on this computer.
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +9,8 @@ import { button, host, launch, relay } from "./lib.mjs";
 const shots = process.env.SHOTS ?? join(tmpdir(), "notbadchat-shots");
 mkdirSync(shots, { recursive: true });
 const middle = await relay();
-const hosts = await Promise.all([4821, 4822].map((port) => host(port, { TEST_RELAY: middle.url })));
+// Theo is on a network that lets no direct connection through.
+const hosts = await Promise.all([4821, 4822, 4823].map((port, i) => host(port, { TEST_RELAY: middle.url, ...(i === 2 && { TEST_NO_DIRECT: "1" }) })));
 const browser = await launch();
 const until = async (what, f) => { for (let i = 0; i < 300; i++) { const v = await f(); if (v) return v; await new Promise((r) => setTimeout(r, 100)); } throw new Error(`timed out: ${what}`); };
 
@@ -51,11 +53,22 @@ try {
   await b.setViewportSize({ width: 1040, height: 900 });
   await button(b, "Close").click();
   // Friends get the relay's address with the link, as the address lookup would give them in the real app.
-  const link = await until("the relay", async () => { const { link } = await hosts[0].api("invite"); return atob(link.split("/").at(-1).replaceAll("-", "+").replaceAll("_", "/")).includes("Relay") && link; });
-  const joe = (await hosts[1].api("add_friend", { link })).id;
-  await button(a, "Accept").click();
+  const linkOf = (i) => until("the relay", async () => { const { link } = await hosts[i].api("invite"); return atob(link.split("/").at(-1).replaceAll("-", "+").replaceAll("_", "/")).includes("Relay") && link; });
+  const link = await linkOf(0);
+  await button(b, "Add a friend").first().click();
+  await b.getByLabel("Friend's link").fill(link);
+  await b.getByText("You agree that you two can see each other's IP address, which shows roughly where you are.").waitFor();
+  await b.waitForTimeout(400);
+  await b.screenshot({ path: join(shots, "31-add-dark.png") });
+  await button(b, "Agree and add").click();
+  await a.getByText("You agree that you two can see each other's IP address, which shows roughly where you are.").waitFor();
+  assert.equal((await hosts[1].api("friends"))[0].direct, false, "nothing direct before both agreed");
+  await a.waitForTimeout(400);
+  await a.screenshot({ path: join(shots, "30-request.png") });
+  await button(a, "Agree and accept").click();
   for (const p of [a, b]) await p.getByText("Online · direct connection").waitFor();
 
+  const joe = (await hosts[1].api("friends"))[0].id;
   // Both read the same number, in the same order.
   const maya = (await hosts[0].api("friends"))[0].id;
   await button(a, "About Maya").click();
@@ -78,23 +91,13 @@ try {
 
   await button(a, "Settings").click();
   await button(a, "Privacy").click();
-  const hide = a.getByLabel("Hide my IP address from friends");
-  assert.equal(await hide.isChecked(), false);
-  await hide.click();
-  await a.waitForFunction(() => { const i = document.querySelector('[aria-label="Hide my IP address from friends"]'); return i.checked && !i.disabled; });
-  await until("Maya to come back", async () => (await hosts[0].api("friends"))[0].online);
-  await a.waitForTimeout(500);
-  await a.screenshot({ path: join(shots, "23-hide-ip.png") });
   await a.getByRole("button", { name: "How it works and who sees what" }).click();
-  await a.getByText("Not your IP address, unless they saw it before you hid it.").waitFor();
+  await a.getByText("Not your IP address.").waitFor();
   await a.setViewportSize({ width: 1040, height: 1240 });
   await a.waitForTimeout(400);
-  await a.screenshot({ path: join(shots, "25-how-hidden.png") });
+  await a.screenshot({ path: join(shots, "25-how.png") });
   await a.setViewportSize({ width: 1040, height: 900 });
   await button(a, "Close").click();
-  await a.getByText("Online · IP address hidden").waitFor();
-  await b.getByText("Online · through a relay").waitFor();
-  await a.screenshot({ path: join(shots, "24-hidden-chat.png") });
 
   // Whoever calls, neither side is told an address and neither tries any way but the tunnel.
   for (const [from, to] of [[a, b], [b, a]]) {
@@ -107,21 +110,44 @@ try {
       assert.deepEqual([...w.told.matchAll(/IN IP\d \S+/g)].map((m) => m[0]).filter((x) => x !== "IN IP4 0.0.0.0"), []);
       assert.deepEqual(w.tried, [w.tunnel], "another way was tried");
     }
-    assert.equal((await ways(a)).servers, 0);
+    for (const p of [a, b]) assert.equal((await ways(p)).servers, 0);
     await button(from, "Chats").click();
-    if (from === a) {
-      await button(a, "Settings").click();
-      await button(a, "Privacy").click();
-      assert.ok(await hide.isDisabled(), "not during a call");
-      await button(a, "Close").click();
-    }
     await button(from, "End").click();
     for (const p of [a, b]) { await p.locator(".call").waitFor({ state: "detached" }); await p.locator(".small-call").waitFor({ state: "detached" }); }
     await a.waitForTimeout(500);
   }
   await hosts[0].api("send", { id: maya, text: "Still here" });
   await b.locator(".messages").getByText("Still here").waitFor();
-  assert.equal((await hosts[1].api("friends")).find((f) => f.id === joe).direct, false);
+
+  // Theo can be found and accepted, but nothing else goes through, and both sides say why.
+  const t = await person(2, "Theo", "light");
+  const theo = (await hosts[0].api("add_friend", { link: await linkOf(2) })).id;
+  await button(t, "Agree and accept").click();
+  await a.locator(".person", { hasText: "Theo" }).click();
+  await a.getByText("Online · connecting…").waitFor();
+  await hosts[0].api("send", { id: theo, text: "Are you coming on Friday?" });
+  await a.getByRole("heading", { name: "No direct connection to Theo" }).waitFor({ timeout: 60000 });
+  await t.getByText("seems to block direct connections").waitFor({ timeout: 60000 });
+  await a.getByText("Waiting for a direct connection").waitFor();
+  assert.ok(await button(a, "Voice").isDisabled() && await button(a, "Video").isDisabled());
+  assert.equal((await hosts[2].api("messages", { id: (await hosts[2].api("friends"))[0].id })).length, 0);
+  await a.waitForTimeout(400);
+  await a.screenshot({ path: join(shots, "32-no-direct.png") });
+  await t.screenshot({ path: join(shots, "33-blocked.png") });
+
+  // Someone who hid their address before agrees first.
+  await b.locator(".person", { hasText: "Joe" }).click();
+  await hosts[1].api("set_friend", { id: joe, agreed: false });
+  await b.getByRole("heading", { name: "Connect to Joe again?" }).waitFor();
+  await b.waitForTimeout(400);
+  await b.screenshot({ path: join(shots, "34-agree-dark.png") });
+  await button(b, "Agree and connect").click();
+  await b.getByText("Online · direct connection").waitFor();
+
+  middle.kill();
+  await t.getByRole("heading", { name: "Can't look for friends right now" }).waitFor({ timeout: 90000 });
+  await b.getByText("Online · direct connection").waitFor();
+  await t.screenshot({ path: join(shots, "35-helper.png") });
   console.log("privacy: all good");
 } catch (e) {
   process.exitCode = 1;

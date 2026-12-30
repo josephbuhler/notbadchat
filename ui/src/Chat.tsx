@@ -5,6 +5,7 @@ import { Bar } from "./Bar";
 import { startCall, useCall } from "./call";
 import { aiColor, colorOf } from "./color";
 import { EmojiPicker } from "./Emoji";
+import { NoWay } from "./NoWay";
 import { Avatar, AiIcon, Checked, Fail, IconButton } from "./parts";
 
 const cache = new Map<string, string>();
@@ -86,7 +87,7 @@ function Item({ turn, m, f, me, prev, next, found, onOpen, onReply, onJump }: It
   const react = (emoji: string) => { setError(""); void call("react", { id: m.peer, msg: m.id, emoji }).catch((e) => setError(errorText(e))); };
   const { mine = [], theirs = [] } = m.reactions ?? {};
   const Mark = m.state === "waiting" ? Clock : CheckCheck;
-  const status = m.state === "waiting" ? (f.online ? "Sending" : `Waiting for ${f.name}`) : m.state === "delivered" ? "Delivered" : "";
+  const status = m.state === "waiting" ? (f.direct ? "Sending" : f.online ? "Waiting for a direct connection" : `Waiting for ${f.name}`) : m.state === "delivered" ? "Delivered" : "";
   return (
     <>
       {newDay && <div className="day">{dayName(m.ts)}</div>}
@@ -112,8 +113,8 @@ function Item({ turn, m, f, me, prev, next, found, onOpen, onReply, onJump }: It
           </div>
           {mine.length + theirs.length > 0 && (
             <div className="reactions">
-              {theirs.map((e) => <button key={`t${e}`} className="by-them" title={`${f.name} reacted`} aria-label={`${f.name} reacted ${e}. ${mine.includes(e) ? "Take yours off" : "Add yours"}`} onClick={() => react(e)}>{e}</button>)}
-              {mine.map((e) => <button key={`m${e}`} className="by-me" title="Take it off" aria-label={`You reacted ${e}. Take it off`} onClick={() => react(e)}>{e}</button>)}
+              {theirs.map((e) => <button key={`t${e}`} className="by-them" aria-label={`${f.name} reacted ${e}. ${mine.includes(e) ? "Take yours off" : "Add yours"}`} onClick={() => react(e)}>{e}</button>)}
+              {mine.map((e) => <button key={`m${e}`} className="by-me" aria-label={`You reacted ${e}. Take it off`} onClick={() => react(e)}>{e}</button>)}
             </div>
           )}
           {picking && <EmojiPicker at={picking} chosen={mine} note={f.reacts === false ? `${f.name} will see it after updating NotBadChat.` : undefined} onClose={close} onPick={(e) => { react(e); picking.focus({ preventScroll: true }); close(); }} />}
@@ -275,7 +276,7 @@ export function Chat({ f, me, onInfo }: { f: Friend; me: string; onInfo: () => v
 
   const last = list?.filter((m) => m.author !== "note").at(-1);
   const turn = list?.find((m) => m.state === "approval")?.id;
-  const canCall = f.online && f.state === "friend" && !inCall;
+  const canCall = f.direct && f.state === "friend" && !inCall;
   return (
     <section className="chat" style={colorOf(f.id)}>
       <header className={f.online ? "top here" : "top"}>
@@ -283,12 +284,13 @@ export function Chat({ f, me, onInfo }: { f: Friend; me: string; onInfo: () => v
           <Avatar who={f} size={48} online={f.online} />
           <span>
             <span className="name"><b>{f.name}</b>{f.verified && <Checked f={f} />}</span>
-            <small className="status"><i className={f.online ? "dot on" : "dot"} />{f.online ? (f.direct === false ? (f.hidden ? "Online · IP address hidden" : "Online · through a relay") : f.direct ? "Online · direct connection" : "Online") : "Offline"}</small>
+            <small className="status"><i className={f.online ? "dot on" : "dot"} />{!f.online ? "Offline" : f.state !== "friend" ? "Online" : f.direct ? "Online · direct connection" : f.trouble ? "Online · no direct connection" : "Online · connecting…"}</small>
           </span>
         </button>
         <button disabled={!canCall} onClick={() => void startCall(f.id, false)}><Phone />Voice</button>
         <button disabled={!canCall} onClick={() => void startCall(f.id, true)}><Video />Video</button>
       </header>
+      {f.trouble && <NoWay key={f.trouble} f={f} why={f.trouble} />}
       {f.state === "friend" ? (
         <>
           <div className="messages" ref={box} onScroll={(e) => { const b = e.currentTarget; stick.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80; }}>

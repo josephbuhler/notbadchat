@@ -2,6 +2,7 @@
 mod checks;
 mod cli_server;
 mod crypto;
+mod direct;
 mod hide;
 mod net;
 mod node;

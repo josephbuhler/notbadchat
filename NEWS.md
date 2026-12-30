@@ -1,9 +1,6 @@
-## New in 0.1.5
+## New in 0.1.6
 
-- **Hide my IP address**, in Settings, sends your chats and calls through a relay, so friends can't see where you connect from.
-- **Check that a friend is really them.** Click their name and compare the safety number.
-- **How it works**, a page in Settings, shows how the app runs and who can see what.
-- A security update, after a review of the whole app. Everyone should install it.
-- Backups are now locked as a whole with your password. Make a new one and delete the old ones, which still restore.
-- Messages from your AIs come up for approval one at a time.
-
+- **Straight to your friends, always.** Chats and calls only go directly between your two computers, never through a relay.
+- **You agree first.** You and a friend can see each other's IP address, and you both agree to that when you become friends. Nobody else on NotBadChat can get it, not even with your link. This replaces "Hide my IP address".
+- **When it can't connect,** the chat says what may be in the way, such as a VPN. Your messages wait until it works.
+- Friends need this version too. Until they update, your messages to them wait.

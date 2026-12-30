@@ -1,7 +1,9 @@
 //! One person's NotBadChat: identity, friends, delivery, and the commands the window calls.
 use crate::{
     checks::{self, clean},
-    crypto, hide,
+    crypto,
+    direct::{Direct, Directs},
+    hide,
     net::{self, ALPN, MAX_STRANGERS, STRANGER_WINDOW, MAX_IMAGE, MAX_REACTIONS, MAX_TEXT, Peer, Wire, WireMsg},
     store::{Ai, AiLabel, AiSend, Author, Body, Friend, FriendState, ImageInfo, Message, MsgState, Profile, Reaction, Store},
     relays,
@@ -12,7 +14,7 @@ use base64::{Engine, engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD 
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey,
     address_lookup::{DnsAddressLookup, PkarrPublisher, PkarrResolver},
-    endpoint::{Builder, Connection, PortmapperConfig, QuicTransportConfig, default_relay_mode, presets},
+    endpoint::{Builder, PortmapperConfig, QuicTransportConfig, default_relay_mode, presets},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -63,10 +65,9 @@ pub struct Inner {
     store: Mutex<Option<Store>>,
     /// Why the history that is here can't be opened. Only a backup helps then.
     locked: Mutex<Option<&'static str>>,
-    endpoint: Mutex<Option<Endpoint>>,
-    /// Held while the network is replaced, so two changes never overlap.
-    switching: tokio::sync::Mutex<()>,
-    peers: Mutex<HashMap<String, Vec<Peer>>>,
+    pub endpoint: Mutex<Option<Endpoint>>,
+    pub directs: Directs,
+    pub peers: Mutex<HashMap<String, Vec<Peer>>>,
     /// Held while a friend is read, changed and saved. Otherwise a greeting that arrives at the same moment
     /// could undo a block or a setting.
     editing: Mutex<()>,
@@ -125,7 +126,7 @@ struct Invite {
     addr: Option<Value>,
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -200,8 +201,8 @@ impl Inner {
         ok
     }
     /// The addresses of this friend we are willing to contact.
-    fn usable(&self, a: EndpointAddr) -> EndpointAddr {
-        relays::usable(a, &self.opts.relay_mode().relay_map(), !self.hidden(), self.opts.local_only)
+    pub fn usable(&self, a: EndpointAddr, ip: bool) -> EndpointAddr {
+        relays::usable(a, &self.opts.relay_mode().relay_map(), ip || self.opts.relays.is_none() && self.opts.local_only, self.opts.local_only)
     }
     fn need(&self, id: &str) -> Result<Friend> {
         self.friend(id)?.context("That friend is not in your list")
@@ -214,10 +215,6 @@ impl Inner {
     fn me(&self) -> Result<Profile> {
         self.store().get("profile")?.context("Set up NotBadChat first")
     }
-    /// The person hides their IP address: everything goes through a relay. If the setting can't be read, assume so.
-    pub fn hidden(&self) -> bool {
-        self.store().get("hide_ip").map_or(true, |v| v.unwrap_or(false))
-    }
     /// The person's AIs. Everyone starts with Claude, which can do nothing until it is switched on.
     pub fn ais(&self) -> Result<Vec<Ai>> {
         let s = self.store();
@@ -228,11 +225,13 @@ impl Inner {
         s.set("ais", &v)?;
         Ok(v)
     }
-    fn peer(&self, id: &str) -> Option<Peer> {
-        lock(&self.peers).get(id).and_then(|v| v.last().cloned())
+    /// The direct connection to this friend. Chats and calls use no other, so without one they wait.
+    pub fn peer(&self, id: &str) -> Option<Peer> {
+        lock(&self.peers).get(id)?.iter().rev().find(|p| p.direct()).cloned()
     }
-    pub fn connection(&self, id: &str) -> Option<Connection> {
-        self.peer(id).map(|p| p.conn)
+    /// The connection for introductions, there for as long as both are online. It carries greetings and nothing else.
+    pub fn first_peer(&self, id: &str) -> Option<Peer> {
+        lock(&self.peers).get(id)?.iter().rev().find(|p| !p.second).cloned()
     }
     pub fn with_tunnel<T>(&self, f: impl FnOnce(&mut Option<Tunnel>) -> T) -> T {
         f(&mut lock(&self.tunnel))
@@ -254,6 +253,7 @@ impl Inner {
 
     pub fn hello(&self, id: &str) -> Result<Wire> {
         let f = self.need(id)?;
+        let direct = self.our_direct(&f);
         let mut addr = lock(&self.endpoint).as_ref().map(|e| serde_json::to_value(e.addr())).transpose()?;
         let mut profile = self.me()?;
         // Until we accept, someone who only holds our link learns the name that was in it and nothing more.
@@ -268,13 +268,15 @@ impl Inner {
             token: f.token,
             mute_ai: f.mute_ai,
             reacts: true,
+            directs: true,
+            direct,
         })
     }
 
     #[allow(clippy::too_many_arguments)]
     pub fn on_hello(
         self: &Arc<Self>, id: &str, peer: &Peer, profile: Profile, addr: Option<Value>, accepted: bool,
-        token: String, mute_ai: bool, reacts: bool,
+        token: String, mute_ai: bool, reacts: bool, directs: bool, direct: Option<Direct>,
     ) -> Result<()> {
         let invite: Option<String> = self.store().get("invite")?;
         let holds_invite = !token.is_empty() && invite.as_deref() == Some(token.as_str());
@@ -314,13 +316,14 @@ impl Inner {
         }
         f.ai_muted_by_them = mute_ai;
         f.reacts = Some(reacts);
+        f.directs = Some(directs);
         // Only keep an address that belongs to this very friend, and only what we would use of it.
         if f.state == FriendState::Friend
             && let Some(a) = addr
             && let Ok(a) = serde_json::from_value::<EndpointAddr>(a)
             && a.id == peer.conn.remote_id()
         {
-            f.addr = Some(serde_json::to_value(self.usable(a))?);
+            f.addr = Some(serde_json::to_value(self.usable(a, false))?);
         }
         self.store().save_friend(&f)?;
         if f.state == FriendState::Friend {
@@ -334,8 +337,11 @@ impl Inner {
             }
         }
         // Only now, so a block that comes next also finds and closes this connection.
+        if !peer.second {
+            self.their_direct(&f, &peer.conn.remote_id(), direct);
+            lock(&self.dials).remove(id);
+        }
         drop(editing);
-        lock(&self.dials).remove(id);
         // A stranger with our invite gets our greeting only now. A new friend learns that we accepted.
         if before.is_none() || before != Some(f.state) {
             peer.send(self.hello(id)?);
@@ -370,14 +376,10 @@ impl Inner {
         Ok(())
     }
 
-    fn broadcast_hello(&self, only: Option<&str>) {
-        let peers: Vec<(String, Peer)> = lock(&self.peers)
-            .iter()
-            .filter(|(id, _)| only.is_none_or(|o| o == id.as_str()))
-            .filter_map(|(id, v)| Some((id.clone(), v.last()?.clone())))
-            .collect();
-        for (id, p) in peers {
-            if let Ok(h) = self.hello(&id) {
+    pub fn broadcast_hello(&self, only: Option<&str>) {
+        let ids: Vec<String> = lock(&self.peers).keys().filter(|id| only.is_none_or(|o| o == id.as_str())).cloned().collect();
+        for id in ids {
+            if let (Some(p), Ok(h)) = (self.first_peer(&id), self.hello(&id)) {
                 p.send(h);
             }
         }
@@ -440,7 +442,7 @@ impl Inner {
             tokio::spawn(async move {
                 let bytes = inner.store().image(&m.peer, &m.id);
                 if let Ok(Some(b)) = bytes {
-                    let _ = net::send_image(&peer.conn, &w, &b).await;
+                    let _ = net::send_image(&peer, &w, &b).await;
                 }
             });
         }
@@ -473,9 +475,9 @@ impl Inner {
         let addr = f.addr.and_then(|a| serde_json::from_value::<EndpointAddr>(a).ok()).filter(|a| a.id.to_string() == f.id);
         let Some(addr) = addr.or_else(|| f.id.parse::<EndpointId>().ok().map(EndpointAddr::new)) else { return };
         // With none left, their relay is looked up.
-        let addr = self.usable(addr);
+        let addr = self.usable(addr, false);
         if let Ok(Ok(conn)) = tokio::time::timeout(Duration::from_secs(20), ep.connect(addr, ALPN)).await {
-            net::run(self, conn).await;
+            net::run(self, conn, None).await;
         }
     }
 
@@ -485,12 +487,13 @@ impl Inner {
         loop {
             tick.tick().await;
             let Ok(friends) = self.store().friends() else { continue };
+            self.tend_directs(&friends).await;
             for f in friends {
                 if !matches!(f.state, FriendState::Friend | FriendState::PendingOut) {
                     continue;
                 }
-                if self.peer(&f.id).is_some() {
-                    self.flush(&f.id);
+                self.flush(&f.id);
+                if self.first_peer(&f.id).is_some() {
                     continue;
                 }
                 {
@@ -506,6 +509,64 @@ impl Inner {
                 tokio::spawn(self.clone().dial(f));
             }
         }
+    }
+
+    /// The connection everyone uses has no socket that could reach anyone directly. Only the relay is left, so
+    /// there is no address of ours to share or to find out. `direct` is for the one in direct.rs, which nobody can look up.
+    pub async fn bind(&self, key: &SecretKey, direct: bool) -> Result<Endpoint> {
+        let mode = self.opts.relay_mode();
+        let ours = mode.relay_map();
+        let b = Endpoint::builder(presets::Minimal).relay_mode(mode);
+        let b = if self.opts.local_only || direct {
+            b
+        } else {
+            // The same as iroh's own preset, but a friend can't send us to a relay of theirs.
+            b.address_lookup(PkarrPublisher::n0_dns())
+                .address_lookup(relays::Checked(PkarrResolver::n0_dns(), ours.clone()))
+                .address_lookup(relays::Checked(DnsAddressLookup::n0_dns(), ours))
+        };
+        let b = match self.opts.network {
+            Some(f) => f(b),
+            None => b,
+        };
+        // Tests without a relay have no other way.
+        let b = if !direct && !(self.opts.local_only && self.opts.relays.is_none()) { b.clear_ip_transports().portmapper_config(PortmapperConfig::Disabled) } else { b };
+        // Little memory for people who only connect. Friends get more, see `is_friend_now`.
+        let limits = QuicTransportConfig::builder()
+            .max_concurrent_bidi_streams(0u32.into())
+            .max_concurrent_uni_streams(4u32.into())
+            .receive_window(STRANGER_WINDOW.into())
+            .build();
+        b.secret_key(key.clone())
+            .transport_config(limits)
+            .alpns(vec![ALPN.to_vec()])
+            .bind()
+            .await
+            .map_err(|e| anyhow!("Could not open a network connection: {e}"))
+    }
+
+    pub fn accept_on(self: Arc<Self>, ep: Endpoint, direct: bool) {
+        let inner = self;
+        tokio::spawn(async move {
+            let greeting = Arc::new(tokio::sync::Semaphore::new(MAX_GREETING));
+            while let Some(incoming) = ep.accept().await {
+                let Ok(place) = greeting.clone().try_acquire_owned() else {
+                    incoming.ignore();
+                    continue;
+                };
+                let inner = inner.clone();
+                tokio::spawn(async move {
+                    if let Ok(Ok(conn)) = tokio::time::timeout(Duration::from_secs(20), incoming).await {
+                        drop(place);
+                        let owner = if direct { inner.owner_of(&conn.remote_id()) } else { None };
+                        if direct && owner.is_none() {
+                            return conn.close(6u32.into(), b"not now");
+                        }
+                        net::run(inner, conn, owner).await;
+                    }
+                });
+            }
+        });
     }
 
     /// A message as the window shows it, with its reactions and the message it replies to.
@@ -543,14 +604,14 @@ impl Inner {
     }
 
     fn waiting_view(&self, f: &Friend) -> Result<Value> {
-        let peer = self.peer(&f.id);
-        let hidden = self.hidden();
+        let (online, direct) = (self.first_peer(&f.id).is_some(), self.peer(&f.id).is_some());
+        let trouble = self.trouble(f);
         let s = self.store();
         let last = s.messages(&f.id, i64::MAX, 1)?.pop();
         Ok(json!({
             "id": f.id, "state": f.state, "name": f.profile.name, "email": f.profile.email,
             "avatar": if checks::photo(&f.profile.avatar) { &f.profile.avatar } else { "" }, "ais": f.ais, "mute_ai": f.mute_ai, "ai_muted_by_them": f.ai_muted_by_them, "reacts": f.reacts,
-            "online": peer.is_some(), "direct": peer.and_then(|p| p.direct()), "hidden": hidden, "verified": f.verified,
+            "online": online || direct, "direct": direct, "trouble": trouble, "agreed": f.agreed != Some(false), "verified": f.verified,
             "unread": s.count(&f.id, MsgState::Unread)?,
             "waiting": s.count(&f.id, MsgState::Waiting)?,
             "approval": s.in_state(&f.id, MsgState::Approval)?.into_iter().find_map(|m| m.body.ai).map(|a| a.name),
@@ -590,7 +651,7 @@ impl Node {
             store: Mutex::new(None),
             locked: Mutex::new(None),
             endpoint: Mutex::new(None),
-            switching: Default::default(),
+            directs: Default::default(),
             peers: Default::default(),
             editing: Default::default(),
             sending: Default::default(),
@@ -630,91 +691,19 @@ impl Node {
     }
 
     async fn start(&self) -> Result<()> {
-        let hide = self.0.store().get("hide_ip")?.unwrap_or(false);
-        let ep = self.bind(hide).await?;
-        self.accept_on(ep);
-        tokio::spawn(self.0.clone().keep_connected());
-        Ok(())
-    }
-
-    /// With `hide`, there is no socket that could reach a friend directly. Only the relay is left, so
-    /// there is no address of ours to share or to find out.
-    async fn bind(&self, hide: bool) -> Result<Endpoint> {
         let secret: String = self.0.store().get("secret")?.context("Your private key is missing")?;
         let secret: [u8; 32] = B64.decode(secret)?.try_into().map_err(|_| anyhow!("Your private key is damaged"))?;
-        let mode = self.0.opts.relay_mode();
-        let ours = mode.relay_map();
-        let b = Endpoint::builder(presets::Minimal).relay_mode(mode);
-        let b = if self.0.opts.local_only {
-            b
-        } else {
-            // The same as iroh's own preset, but a friend can't send us to a relay of theirs.
-            b.address_lookup(PkarrPublisher::n0_dns())
-                .address_lookup(relays::Checked(PkarrResolver::n0_dns(), ours.clone()))
-                .address_lookup(relays::Checked(DnsAddressLookup::n0_dns(), ours))
-        };
-        let b = match self.0.opts.network {
-            Some(f) => f(b),
-            None => b,
-        };
-        let b = if hide { b.clear_ip_transports().portmapper_config(PortmapperConfig::Disabled) } else { b };
-        // Little memory for people who only connect. Friends get more, see `is_friend_now`.
-        let limits = QuicTransportConfig::builder()
-            .max_concurrent_bidi_streams(0u32.into())
-            .max_concurrent_uni_streams(4u32.into())
-            .receive_window(STRANGER_WINDOW.into())
-            .build();
-        b.secret_key(SecretKey::from_bytes(&secret))
-            .transport_config(limits)
-            .alpns(vec![ALPN.to_vec()])
-            .bind()
-            .await
-            .map_err(|e| anyhow!("Could not open a network connection: {e}"))
-    }
-
-    fn accept_on(&self, ep: Endpoint) {
+        self.0.ask_again()?;
+        let ep = self.0.bind(&SecretKey::from_bytes(&secret), false).await?;
         *lock(&self.0.endpoint) = Some(ep.clone());
-        let inner = self.0.clone();
-        tokio::spawn(async move {
-            let greeting = Arc::new(tokio::sync::Semaphore::new(MAX_GREETING));
-            while let Some(incoming) = ep.accept().await {
-                let Ok(place) = greeting.clone().try_acquire_owned() else {
-                    incoming.ignore();
-                    continue;
-                };
-                let inner = inner.clone();
-                tokio::spawn(async move {
-                    if let Ok(Ok(conn)) = tokio::time::timeout(Duration::from_secs(20), incoming).await {
-                        drop(place);
-                        net::run(inner, conn).await;
-                    }
-                });
-            }
-        });
-    }
-
-    /// Moves to a new connection to the network and closes the old one. Friends come back within seconds.
-    async fn set_hide_ip(&self, hide: bool) -> Result<()> {
-        let i = &self.0;
-        let _switching = i.switching.lock().await;
-        if i.hidden() == hide {
-            return Ok(());
-        }
-        // Made first, so nothing has changed if it fails.
-        let ep = self.bind(hide).await?;
-        i.store().set("hide_ip", &hide)?;
-        let old = lock(&i.endpoint).take();
-        if let Some(old) = old {
-            old.close().await;
-        }
-        self.accept_on(ep);
-        lock(&i.dials).clear();
-        i.emit(json!({"type": "friends"}));
+        self.0.clone().accept_on(ep, false);
+        tokio::spawn(self.0.clone().keep_connected());
         Ok(())
     }
 
     pub async fn close(&self) {
         let ep = lock(&self.0.endpoint).take();
+        self.0.end_directs().await;
         if let Some(ep) = ep {
             ep.close().await;
         }
@@ -768,6 +757,7 @@ impl Node {
             _ => FriendState::PendingOut,
         };
         f.token = inv.token;
+        f.agreed = Some(true);
         // Only links made in tests hold one.
         f.addr = inv.addr.filter(|_| self.0.opts.local_only).or(f.addr);
         self.0.store().save_friend(&f)?;
@@ -779,6 +769,7 @@ impl Node {
     }
 
     fn drop_connections(&self, id: &str) {
+        self.0.forget_direct(id);
         for p in lock(&self.0.peers).remove(id).unwrap_or_default() {
             p.conn.close(0u32.into(), b"bye");
         }
@@ -871,7 +862,7 @@ impl Node {
             "state" => {
                 let ready = self.ready();
                 let id = lock(&i.endpoint).as_ref().map(|e| e.id().to_string());
-                return Ok(json!({"ready": ready, "me": if ready { Some(i.me()?) } else { None }, "id": id, "locked": *lock(&i.locked), "hide_ip": ready && i.hidden()}));
+                return Ok(json!({"ready": ready, "me": if ready { Some(i.me()?) } else { None }, "id": id, "locked": *lock(&i.locked), "no_helper": ready && i.no_helper()}));
             }
             "setup" => {
                 self.setup(serde_json::from_value(a)?).await?;
@@ -891,10 +882,6 @@ impl Node {
                 let p = check_profile(&serde_json::from_value(a)?)?;
                 i.store().set("profile", &p)?;
                 i.broadcast_hello(None);
-                Value::Null
-            }
-            "hide_ip" => {
-                self.set_hide_ip(arg(&a, "on")?).await?;
                 Value::Null
             }
             // The same on both computers. A number that differs means someone is in between, or posing as the friend.
@@ -921,6 +908,7 @@ impl Node {
                 let mut f = i.need(&id()?)?;
                 ensure!(f.state == FriendState::PendingIn, "There is no request to accept");
                 f.state = FriendState::Friend;
+                f.agreed = Some(true);
                 i.store().save_friend(&f)?;
                 i.broadcast_hello(Some(&f.id));
                 i.emit(json!({"type": "friends"}));
@@ -965,7 +953,13 @@ impl Node {
                     ensure!(f.state == FriendState::Friend, "You are not connected as friends yet");
                     f.verified = arg(&a, "verified")?;
                 }
+                if a.get("agreed").is_some() {
+                    f.agreed = Some(arg(&a, "agreed")?);
+                }
                 i.store().save_friend(&f)?;
+                if !f.open() {
+                    i.close_direct(&f.id);
+                }
                 if let Some((ai, send)) = changed {
                     i.take_back(&f.id, &ai, send)?;
                 }
@@ -1109,11 +1103,9 @@ impl Node {
             }
             "signal" => {
                 let f = i.need_friend(&id()?)?;
-                let p = i.peer(&f.id).with_context(|| format!("{} is offline", f.profile.name))?;
+                let p = i.peer(&f.id).with_context(|| format!("There is no direct connection to {} right now", f.profile.name))?;
                 let mut data = a["data"].clone();
-                if i.hidden() {
-                    hide::call_addresses(&mut data);
-                }
+                hide::call_addresses(&mut data);
                 p.send(Wire::Signal { call: arg(&a, "call")?, kind: arg(&a, "kind")?, data });
                 Value::Null
             }
@@ -1211,7 +1203,7 @@ impl Node {
                     .iter()
                     .map(|f| {
                         json!({
-                            "id": f.id, "name": f.profile.name, "email": f.profile.email, "online": i.peer(&f.id).is_some(),
+                            "id": f.id, "name": f.profile.name, "email": f.profile.email, "online": i.first_peer(&f.id).or(i.peer(&f.id)).is_some(), "direct": i.peer(&f.id).is_some(),
                             "sending": if f.access(&ai).send == AiSend::Ask { "needs approval" } else { "allowed" },
                             "can_read": if f.access(&ai).read { "whole chat" } else { "only messages to and from you" },
                         })
@@ -1234,7 +1226,7 @@ impl Node {
                 if ask {
                     i.emit(json!({"type": "approval", "peer": f.id, "from": f.profile.name, "ai": ai.name}));
                 }
-                json!({"id": m.id, "to": f.profile.name, "status": m.state, "online": i.peer(&f.id).is_some()})
+                json!({"id": m.id, "to": f.profile.name, "status": m.state, "online": i.first_peer(&f.id).or(i.peer(&f.id)).is_some(), "direct": i.peer(&f.id).is_some()})
             }
             "read" => {
                 let f = self.ai_friend(&ai, &arg::<String>(a, "from")?)?;

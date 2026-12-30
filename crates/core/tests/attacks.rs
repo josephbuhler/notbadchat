@@ -247,35 +247,113 @@ async fn a_friend_cannot_send_us_to_a_relay_of_their_own() {
     let trap = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/", trap.local_addr().unwrap());
     let (map, _, _relay) = iroh::test_utils::run_relay_server().await.unwrap();
-    for hide in [false, true] {
-        let dir = tempdir().unwrap();
-        let any = |b: iroh::endpoint::Builder| b.ca_tls_config(iroh::tls::CaTlsConfig::insecure_skip_verify());
-        let relays = Some(RelayMode::Custom(map.clone()));
-        let node = Node::open(Options { dir: dir.path().into(), local_only: true, network: Some(any), relays: relays.clone() }).await.unwrap();
-        setup(&node, "Ann").await;
-        call(&node, "hide_ip", json!({"on": hide})).await;
-        let (addr, token) = soon("the relay", || async {
-            let link = call(&node, "invite", json!({})).await["link"].as_str().unwrap().to_string();
-            let v: Value = serde_json::from_slice(&B64URL.decode(link.rsplit('/').next().unwrap()).unwrap()).unwrap();
-            v["addr"].to_string().contains("Relay").then(|| (serde_json::from_value::<EndpointAddr>(v["addr"].clone()).unwrap(), v["token"].clone()))
-        })
-        .await;
-        // Mal connects first, and names the trap in the greeting.
-        let e = any(Endpoint::builder(presets::Minimal)).relay_mode(relays.unwrap()).alpns(vec![ALPN.to_vec()]).bind().await.unwrap();
-        let id = e.id().to_string();
-        let c = e.connect(addr, ALPN).await.unwrap();
-        let mut s = c.open_uni().await.unwrap();
-        s.write_all(&[0]).await.unwrap();
-        let hello = json!({"t": "hello", "profile": {"name": "Mal", "email": "m@e.com", "avatar": ""}, "addr": {"id": id, "addrs": [{"Relay": url}]}, "accepted": true, "token": token, "mute_ai": false});
+    let (_dir, node, e, addr, token) = relayed(map).await;
+    let id = e.id().to_string();
+    // Mal connects first, and names the trap in the greeting.
+    let c = e.connect(addr, ALPN).await.unwrap();
+    let mut s = c.open_uni().await.unwrap();
+    s.write_all(&[0]).await.unwrap();
+    let hello = json!({"t": "hello", "profile": {"name": "Mal", "email": "m@e.com", "avatar": ""}, "addr": {"id": id, "addrs": [{"Relay": url}]}, "accepted": true, "token": token, "mute_ai": false});
+    say(&mut s, &hello).await;
+    soon("the request", || async { node.handle("accept_friend", json!({"id": id})).await.ok() }).await;
+    say(&mut s, &hello).await;
+    wait(1000).await;
+    // Gone, so Ann's app goes looking.
+    e.close().await;
+    assert!(tokio::time::timeout(Duration::from_secs(8), trap.accept()).await.is_err(), "Ann's app went to Mal's relay");
+    node.close().await;
+}
+
+/// Ann's app with a relay, as in real life, and Mal's own app on the same one.
+async fn relayed(map: iroh::RelayMap) -> (TempDir, Node, Endpoint, EndpointAddr, Value) {
+    let dir = tempdir().unwrap();
+    let any = |b: iroh::endpoint::Builder| b.ca_tls_config(iroh::tls::CaTlsConfig::insecure_skip_verify());
+    let relays = Some(RelayMode::Custom(map));
+    let node = Node::open(Options { dir: dir.path().into(), local_only: true, network: Some(any), relays: relays.clone() }).await.unwrap();
+    setup(&node, "Ann").await;
+    let (addr, token) = soon("the relay", || async {
+        let link = call(&node, "invite", json!({})).await["link"].as_str().unwrap().to_string();
+        let v: Value = serde_json::from_slice(&B64URL.decode(link.rsplit('/').next().unwrap()).unwrap()).unwrap();
+        v["addr"].to_string().contains("Relay").then(|| (serde_json::from_value::<EndpointAddr>(v["addr"].clone()).unwrap(), v["token"].clone()))
+    })
+    .await;
+    let e = any(Endpoint::builder(presets::Minimal)).relay_mode(relays.unwrap()).alpns(vec![ALPN.to_vec()]).bind().await.unwrap();
+    (dir, node, e, addr, token)
+}
+
+/// Everything Ann's app says on its main stream, one frame at a time.
+async fn listen(c: &Connection) -> tokio::sync::mpsc::UnboundedReceiver<Value> {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let c = c.clone();
+    tokio::spawn(async move {
+        let mut s = c.accept_uni().await.unwrap();
+        s.read_exact(&mut [0u8; 1]).await.unwrap();
+        loop {
+            let mut len = [0u8; 4];
+            if s.read_exact(&mut len).await.is_err() {
+                return;
+            }
+            let mut b = vec![0; u32::from_be_bytes(len) as usize];
+            s.read_exact(&mut b).await.unwrap();
+            let _ = tx.send(serde_json::from_slice(&b).unwrap());
+        }
+    });
+    rx
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_an_accepted_friend_learns_the_ip_address() {
+    let (map, _, _relay) = iroh::test_utils::run_relay_server().await.unwrap();
+    let (_dir, node, e, addr, token) = relayed(map).await;
+    let id = e.id().to_string();
+    let no_ip = |c: &Connection| assert!(c.paths().iter().all(|p| !p.is_ip()), "a path to her computer");
+    let c = e.connect(addr, ALPN).await.unwrap();
+    let mut heard = listen(&c).await;
+    let mut s = c.open_uni().await.unwrap();
+    s.write_all(&[0]).await.unwrap();
+    let hello = json!({"t": "hello", "profile": {"name": "Mal", "email": "m@e.com", "avatar": ""}, "addr": null, "accepted": true, "token": token, "mute_ai": false, "directs": true});
+    say(&mut s, &hello).await;
+    soon("the request", || async { call(&node, "friends", Value::Null).await.as_array()?.first().cloned() }).await;
+    // Mal asks again and again, and gets no address by it.
+    for _ in 0..20 {
         say(&mut s, &hello).await;
-        soon("the request", || async { node.handle("accept_friend", json!({"id": id})).await.ok() }).await;
-        say(&mut s, &hello).await;
-        wait(1000).await;
-        // Gone, so Ann's app goes looking.
-        e.close().await;
-        assert!(tokio::time::timeout(Duration::from_secs(8), trap.accept()).await.is_err(), "Ann's app went to Mal's relay, hidden: {hide}");
-        node.close().await;
+        wait(100).await;
+        no_ip(&c);
     }
+    let mut greetings = 0;
+    while let Ok(w) = heard.try_recv() {
+        greetings += 1;
+        assert!(!w.to_string().contains("Ip") && w["direct"].is_null(), "{w}");
+    }
+    assert!(greetings > 0);
+
+    call(&node, "accept_friend", json!({"id": id})).await;
+    let direct = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let w = heard.recv().await.unwrap();
+            assert!(!w["addr"].to_string().contains("Ip"), "{w}");
+            if w["direct"].to_string().contains("Ip") {
+                return w["direct"].clone();
+            }
+        }
+    })
+    .await
+    .expect("a friend gets the address");
+
+    // Words that come through the relay are not taken, from a friend either.
+    say(&mut s, &msg("1", 1, "through the relay")).await;
+    wait(1500).await;
+    no_ip(&c);
+    assert!(call(&node, "messages", json!({"id": id})).await.as_array().unwrap().is_empty());
+
+    // Once removed, the key Mal knows leads nowhere, by the relay either.
+    let mut old: EndpointAddr = serde_json::from_value(direct["addr"].clone()).unwrap();
+    call(&node, "remove_friend", json!({"id": id})).await;
+    wait(4000).await;
+    old.addrs.retain(|a| a.is_relay());
+    let again = tokio::time::timeout(Duration::from_secs(4), e.connect(old, ALPN)).await;
+    assert!(!matches!(again, Ok(Ok(_))), "the old key still answers");
+    node.close().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

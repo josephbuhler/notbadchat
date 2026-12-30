@@ -99,7 +99,7 @@ try {
   await maya.api("send", { id: m.theirs, text: "Are we still on for Friday?" });
   await a.locator(".messages").getByText("Friday").waitFor();
   await shot(a, "friend-request");
-  await button(a, "Accept").click();
+  await button(a, "Agree and accept").click();
   await a.locator("nav .person", { hasText: "Priya" }).waitFor();
   const p = (await joe.api("friends")).find((f) => f.name === "Priya");
   const pj = (await priya.api("friends"))[0];

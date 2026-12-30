@@ -109,14 +109,19 @@ async function copy(text: string) {
   t.remove();
 }
 
-export function CopyButton({ text, label, main }: { text: string; label: string; main?: boolean }) {
+export function CopyButton({ text, label, icon }: { text: string; label: string; icon?: boolean }) {
   const [done, setDone] = useState(false);
   useEffect(() => {
     if (!done) return;
     const t = setTimeout(() => setDone(false), 2000);
     return () => clearTimeout(t);
   }, [done]);
-  return <button className={main ? "main" : ""} disabled={!text} onClick={() => void copy(text).then(() => setDone(true))}>{done ? <Check /> : <Copy />}{done ? "Copied" : label}</button>;
+  const go = () => void copy(text).then(() => setDone(true));
+  if (icon) return <IconButton icon={done ? Check : Copy} label={done ? "Copied" : label} disabled={!text} onClick={go} />;
+  return <button disabled={!text} onClick={go}>{done ? <Check /> : <Copy />}{done ? "Copied" : label}</button>;
 }
+
+/** What both agree to when they become friends. */
+export const IpNote = () => <small>You agree that you two can see each other's IP address, which shows roughly where you are. People who aren't your friends can't.</small>;
 
 export const Fail = ({ text }: { text: string }) => (text ? <p className="error" role="alert">{text}</p> : null);

@@ -45,10 +45,10 @@ try {
   await button(a, "Close").click();
   await button(b, "Add a friend").first().click();
   await b.getByLabel("Friend's link").fill(url);
-  await button(b, "Add").click();
+  await button(b, "Agree and add").click();
   await a.getByText("Maya wants to be friends").waitFor();
   await a.screenshot({ path: join(shots, "3-request.png") });
-  await button(a, "Accept").click();
+  await button(a, "Agree and accept").click();
   for (const p of [a, b]) await p.getByText("Online · direct connection").waitFor();
 
   await b.getByLabel("Message Joe").fill("Are we still on for Friday?");
@@ -66,6 +66,14 @@ try {
   for (const r of row) assert.deepEqual(r, row[0]);
   assert.equal(row[0][1], 40);
   for (const n of ["Voice", "Video", "Settings"]) assert.equal((await box(button(a, n)))[1], 40);
+
+  // A sideways swipe on the trackpad is stopped, and an up and down one is not.
+  await a.evaluate(() => { window.swipes = []; addEventListener("wheel", (e) => window.swipes.push(e.defaultPrevented)); });
+  await a.locator(".messages").hover();
+  await a.mouse.wheel(120, 4);
+  await a.mouse.wheel(4, 120);
+  await a.waitForFunction(() => window.swipes.length === 2);
+  assert.deepEqual(await a.evaluate(() => window.swipes), [true, false]);
 
   await button(a, "Send").click();
   await b.locator(".picture img").waitFor();
@@ -254,14 +262,13 @@ try {
   await button(a, "End").click();
   await a.locator(".call").waitFor({ state: "detached" });
 
-  // No direct path: the call goes over the same connection as chat.
-  for (const p of [a, b]) await p.evaluate(() => { window.noDirect = true; });
+  // And a video call from the other screen.
   await button(a, "Video").click();
   await button(b, "Answer").click();
   await Promise.all([playing(a), playing(b)]);
   await a.waitForTimeout(2000);
   const size = (p) => p.evaluate(() => { const v = document.querySelector("video.theirs"); return `${v.videoWidth}x${v.videoHeight} at ${v.currentTime.toFixed(1)}s, ${v.getVideoPlaybackQuality().totalVideoFrames} frames`; });
-  console.log("Call without a direct path:", await size(a), "|", await size(b));
+  console.log("Second video call:", await size(a), "|", await size(b));
   await button(a, "End").click();
   await b.locator(".call").waitFor({ state: "detached" });
 

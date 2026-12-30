@@ -1,7 +1,6 @@
 import { Archive, ArrowLeft, Camera, Check, ChevronRight, CircleArrowUp, EyeOff, Monitor, Moon, Palette, Plus, Sun, Trash2, User, X, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { call, cliPath, errorText, prepareAvatar, type Ai, type Friend, type Profile, type State } from "./api";
-import { useCall } from "./call";
+import { call, cliPath, errorText, prepareAvatar, type Ai, type Friend, type Profile } from "./api";
 import { aiColor } from "./color";
 import { AiAvatar, AiChoice, AiIcon, Avatar, CopyButton, Fail, IconButton, Modal, Row, Switch, useAis } from "./parts";
 import { setSounds, useSounds } from "./sounds";
@@ -101,28 +100,12 @@ function Look() {
 }
 
 function Privacy({ onHow }: { onHow: () => void }) {
-  const [on, setOn] = useState<boolean | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const inCall = !!useCall();
-  const load = () => call<State>("state").then((s) => setOn(s.hide_ip), (e) => setError(errorText(e)));
-  useEffect(() => void load(), []);
-  const change = async (v: boolean) => {
-    setBusy(true);
-    setError("");
-    try { await call("hide_ip", { on: v }); } catch (e) { setError(errorText(e)); }
-    await load();
-    setBusy(false);
-  };
   return (
     <>
+      <p>Chats and calls go straight between you and your friends. They can see your IP address. People who aren't your friends can't.</p>
       <div className="rows">
-        <Row title="Hide my IP address from friends" note={inCall ? "You can change this after your call." : busy ? "Reconnecting…" : "Your IP address shows roughly where you are. When this is on, chats and calls always go through a relay. It can't read them, but it still sees your address. Calls may lag more, and friends you had before may have seen it already."}>
-          <Switch label="Hide my IP address from friends" on={!!on} disabled={on === null || busy || inCall} set={change} />
-        </Row>
         <button className="setting" onClick={onHow}><span><b>How it works and who sees what</b><small>What friends, AIs and others can and can't see.</small></span><ChevronRight /></button>
       </div>
-      <Fail text={error} />
     </>
   );
 }
