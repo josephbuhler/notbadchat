@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-11-arm, macos-latest]
+        os: [windows-11-arm, windows-latest, macos-latest]
     defaults: { run: { shell: bash } }
     env: { SELFTEST_NAME: Theo }
     steps:
