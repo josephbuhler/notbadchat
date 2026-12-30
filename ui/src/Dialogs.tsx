@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { call, cliPath, errorText, type Ai, type Friend, type Half, type Profile } from "./api";
 import { dropCall } from "./call";
 import { aiColor, colorOf } from "./color";
-import { Avatar, AiChoice, AiIcon, Dialog, Fail, IpNote, Title } from "./parts";
+import { Avatar, AiChoice, AiIcon, Dialog, Fail, IconButton, IpNote, Title } from "./parts";
 import { setMode, useMode, type Mode } from "./theme";
 import { setSounds, useSounds } from "./sounds";
 import { ProfileForm } from "./Setup";
@@ -19,14 +19,16 @@ async function copy(text: string) {
   t.remove();
 }
 
-function CopyButton({ text, label, main }: { text: string; label: string; main?: boolean }) {
+function CopyButton({ text, label, icon }: { text: string; label: string; icon?: boolean }) {
   const [done, setDone] = useState(false);
   useEffect(() => {
     if (!done) return;
     const t = setTimeout(() => setDone(false), 2000);
     return () => clearTimeout(t);
   }, [done]);
-  return <button className={main ? "main" : ""} disabled={!text} onClick={() => void copy(text).then(() => setDone(true))}>{done ? <Check /> : <Copy />}{done ? "Copied" : label}</button>;
+  const go = () => void copy(text).then(() => setDone(true));
+  if (icon) return <IconButton icon={done ? Check : Copy} label={done ? "Copied" : label} disabled={!text} onClick={go} />;
+  return <button disabled={!text} onClick={go}>{done ? <Check /> : <Copy />}{done ? "Copied" : label}</button>;
 }
 
 export function AddFriend({ onClose, onAdded }: { onClose: () => void; onAdded: (id: string) => void }) {
@@ -44,10 +46,10 @@ export function AddFriend({ onClose, onAdded }: { onClose: () => void; onAdded: 
       <section className="stack">
         <Title icon={Link}>Send them your link</Title>
         <p>Text or email it to them. They paste it in NotBadChat, then you accept.</p>
-        <input readOnly value={mine} aria-label="Your invite link" onFocus={(e) => e.target.select()} />
         <div className="row">
-          <CopyButton main text={mine} label="Copy link" />
-          <button onClick={() => void invite(true)}><RefreshCw />Make a new link</button>
+          <input readOnly className="grow" value={mine} aria-label="Your invite link" onFocus={(e) => e.target.select()} />
+          <CopyButton icon text={mine} label="Copy link" />
+          <IconButton icon={RefreshCw} label="Make a new link" onClick={() => void invite(true)} />
         </div>
         <small>A new link stops the old one from working. Anyone you declined or removed needs a new one.</small>
       </section>
