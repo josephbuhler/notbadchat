@@ -1,8 +1,8 @@
 //! One person's NotBadChat: identity, friends, delivery, and the commands the window calls.
 use crate::{
     crypto,
-    net::{self, ALPN, MAX_IMAGE, MAX_TEXT, Peer, Wire, WireMsg},
-    store::{Ai, AiLabel, AiSend, Author, Body, Friend, FriendState, ImageInfo, Message, MsgState, Profile, Store},
+    net::{self, ALPN, MAX_IMAGE, MAX_REACTIONS, MAX_TEXT, Peer, Wire, WireMsg},
+    store::{Ai, AiLabel, AiSend, Author, Body, Friend, FriendState, ImageInfo, Message, MsgState, Profile, Reaction, Store},
     tunnel::Tunnel,
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -193,13 +193,14 @@ impl Inner {
             accepted: f.state == FriendState::Friend,
             token: f.token,
             mute_ai: f.mute_ai,
+            reacts: true,
         })
     }
 
     #[allow(clippy::too_many_arguments)]
     pub fn on_hello(
         self: &Arc<Self>, id: &str, peer: &Peer, profile: Profile, addr: Option<Value>, accepted: bool,
-        token: String, mute_ai: bool,
+        token: String, mute_ai: bool, reacts: bool,
     ) -> Result<()> {
         let invite: Option<String> = self.store().get("invite")?;
         let holds_invite = !token.is_empty() && invite.as_deref() == Some(token.as_str());
@@ -230,6 +231,7 @@ impl Inner {
         };
         f.profile = profile;
         f.ai_muted_by_them = mute_ai;
+        f.reacts = Some(reacts);
         // Only keep an address that belongs to this very friend.
         if let Some(a) = addr
             && serde_json::from_value::<EndpointAddr>(a.clone()).is_ok_and(|e| e.id == peer.conn.remote_id())
@@ -295,22 +297,34 @@ impl Inner {
     }
 
     /// Sends everything that is waiting for this friend, if they are online.
-    fn flush(self: &Arc<Self>, id: &str) {
+    pub fn flush(self: &Arc<Self>, id: &str) {
         let Some(peer) = self.peer(id) else { return };
-        if !self.is_friend(id) {
+        let Ok(Some(f)) = self.friend(id) else { return };
+        if f.state != FriendState::Friend {
             return;
+        }
+        // Resend on a new connection, or when an answer is long overdue.
+        let due = |what: String| {
+            let mut s = lock(&self.sending);
+            let (k, c) = ((id.to_string(), what), peer.conn.stable_id());
+            if s.get(&k).is_some_and(|(conn, at)| *conn == c && at.elapsed() < Duration::from_secs(120)) {
+                return false;
+            }
+            s.insert(k, (c, Instant::now()));
+            true
+        };
+        if f.reacts == Some(true) {
+            let unsent = self.store().unsent_reactions(id).unwrap_or_default();
+            for r in unsent {
+                if due(format!("react/{}/{}", r.msg, r.rev)) {
+                    let _ = peer.tx.send(Wire::React { msg: r.msg, rev: r.rev, emoji: r.emoji });
+                }
+            }
         }
         let Ok(waiting) = self.store().in_state(id, MsgState::Waiting) else { return };
         for m in waiting {
-            {
-                let mut s = lock(&self.sending);
-                let k = (id.to_string(), m.id.clone());
-                let c = peer.conn.stable_id();
-                // Resend on a new connection, or when an answer is long overdue.
-                if s.get(&k).is_some_and(|(conn, at)| *conn == c && at.elapsed() < Duration::from_secs(120)) {
-                    continue;
-                }
-                s.insert(k, (c, Instant::now()));
+            if !due(m.id.clone()) {
+                continue;
             }
             let w = WireMsg {
                 id: m.id.clone(),
@@ -319,6 +333,7 @@ impl Inner {
                 text: m.body.text,
                 to_ai: m.body.to_ai.map(|a| a.id),
                 image: m.body.image,
+                reply_to: m.body.reply_to,
             };
             if w.image.is_none() {
                 let _ = peer.tx.send(Wire::Msg(w));
@@ -394,13 +409,25 @@ impl Inner {
         }
     }
 
+    /// A message as the window shows it, with its reactions and the message it replies to.
+    fn message_view(s: &Store, m: &Message) -> Result<Value> {
+        let mut v = json!(m);
+        let on = |mine| Ok::<_, anyhow::Error>(s.reaction(&m.peer, &m.id, mine)?.map(|r| r.emoji).unwrap_or_default());
+        v["reactions"] = json!({"mine": on(true)?, "theirs": on(false)?});
+        if let Some(id) = &m.body.reply_to {
+            // Null when that message is not on this computer.
+            v["reply"] = json!(s.message(&m.peer, id)?.filter(|q| q.body.author != Author::Note && q.state != MsgState::Approval));
+        }
+        Ok(v)
+    }
+
     fn waiting_view(&self, f: &Friend) -> Result<Value> {
         let peer = self.peer(&f.id);
         let s = self.store();
         let last = s.messages(&f.id, i64::MAX, 1)?.pop();
         Ok(json!({
             "id": f.id, "state": f.state, "name": f.profile.name, "email": f.profile.email,
-            "avatar": f.profile.avatar, "ais": f.ais, "mute_ai": f.mute_ai, "ai_muted_by_them": f.ai_muted_by_them,
+            "avatar": f.profile.avatar, "ais": f.ais, "mute_ai": f.mute_ai, "ai_muted_by_them": f.ai_muted_by_them, "reacts": f.reacts,
             "online": peer.is_some(), "direct": peer.and_then(|p| p.direct()),
             "unread": s.count(&f.id, MsgState::Unread)?,
             "waiting": s.count(&f.id, MsgState::Waiting)?,
@@ -735,7 +762,9 @@ impl Node {
             }
             "messages" => {
                 let before = a["before"].as_i64().unwrap_or(i64::MAX);
-                json!(i.store().messages(&id()?, before, a["limit"].as_u64().unwrap_or(60).min(500) as usize)?)
+                let s = i.store();
+                let v = s.messages(&id()?, before, a["limit"].as_u64().unwrap_or(60).min(500) as usize)?;
+                Value::Array(v.iter().map(|m| Inner::message_view(&s, m)).collect::<Result<_>>()?)
             }
             "image" => {
                 let (id, msg) = (id()?, msg()?);
@@ -752,19 +781,52 @@ impl Node {
                     image = Some(serde_json::from_value::<ImageInfo>(im.clone())?);
                     bytes = Some(B64.decode(arg::<String>(im, "data")?)?);
                 }
-                // An answer to a friend's AI names the message it answers, and that message says which AI.
-                let to_ai = match a["reply_to"].as_str() {
-                    Some(m) => i.store().message(&f.id, m)?.filter(|m| !m.out).and_then(|m| m.body.ai),
+                // `reply_to` quotes a message. `answer` only says which one this answers, without the quote.
+                // Either way, if a friend's AI wrote that message, this goes to that AI.
+                let reply_to = a["reply_to"].as_str();
+                let to = match reply_to.or(a["answer"].as_str()) {
+                    Some(m) => i.store().message(&f.id, m)?,
                     None => None,
                 };
+                if reply_to.is_some() {
+                    let ok = to.as_ref().is_some_and(|m| m.body.author != Author::Note && m.state != MsgState::Approval);
+                    ensure!(ok, "You can't reply to that message");
+                }
+                let reply_to = reply_to.map(String::from);
+                let to_ai = to.filter(|m| !m.out).and_then(|m| m.body.ai);
                 let body = Body {
                     author: Author::Person,
                     text: a["text"].as_str().unwrap_or("").into(),
                     image,
                     to_ai,
+                    reply_to,
                     ai: None,
                 };
                 json!(i.queue(&f.id, body, bytes, MsgState::Waiting)?)
+            }
+            // Adds the emoji, or takes it off again.
+            "react" => {
+                let f = i.need_friend(&id()?)?;
+                let (msg, emoji) = (msg()?, arg::<String>(&a, "emoji")?);
+                ensure!(net::is_emoji(&emoji), "That is not an emoji");
+                {
+                    let s = i.store();
+                    let m = s.message(&f.id, &msg)?.context("That message is gone")?;
+                    ensure!(m.body.author != Author::Note && m.state != MsgState::Approval, "You can't react to that");
+                    let old = s.reaction(&f.id, &msg, true)?;
+                    let rev = now().max(old.as_ref().map_or(0, |r| r.rev + 1));
+                    let mut all = old.map(|r| r.emoji).unwrap_or_default();
+                    if let Some(n) = all.iter().position(|e| *e == emoji) {
+                        all.remove(n);
+                    } else {
+                        ensure!(all.len() < MAX_REACTIONS, "You can add up to {MAX_REACTIONS} reactions to a message");
+                        all.push(emoji);
+                    }
+                    s.set_reaction(&f.id, true, &Reaction { msg, rev, emoji: all })?;
+                }
+                i.emit(json!({"type": "messages", "peer": f.id}));
+                i.flush(&f.id);
+                Value::Null
             }
             "approve" => {
                 let (id, msg) = (id()?, msg()?);

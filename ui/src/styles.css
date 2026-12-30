@@ -3,7 +3,7 @@
    2. Filled means online. Hollow means offline. A word always says it too.
    3. A round shape with one square corner is a person or something they said. Theirs is square at the top left, yours at the bottom right, so the two meet corner to corner.
    4. Every button and text box is --h tall with round ends. The main action is solid ink. Red ends or deletes.
-   5. Buttons are an icon and a word. Only Settings, Close, Add an image and the window buttons are an icon alone, with a tooltip.
+   5. Buttons are an icon and a word. Only Settings, Close, Add an image, React, Reply and the window buttons are an icon alone, with a tooltip.
    6. Gaps are 8, 16 or 24 px. No shadows, gradients, glows or blur. Names are big.
    7. Things move only when something real changes: a friend comes online, a call connects, someone talks. */
 :root {
@@ -188,6 +188,42 @@ aside .update { margin-bottom: 8px; }
 .out.last .bubble { border-bottom-right-radius: 0; }
 .out .bubble { background: var(--ink); color: var(--on-ink); }
 .by-ai .bubble { background: var(--ai); color: var(--black); }
+/* Beside the bubble, so nothing moves when they appear. */
+.line { position: relative; max-width: 100%; }
+.tools { position: absolute; top: 0; left: 100%; padding: 4px; display: flex; opacity: 0; }
+.out .tools { left: auto; right: 100%; flex-direction: row-reverse; }
+.msg:hover .tools, .tools:focus-within, .tools.open { opacity: 1; }
+.tools button { --h: 32px; border: 0; color: var(--quiet); }
+.tools button:hover:not(:disabled), .tools.open button:first-child { color: var(--ink); background: var(--fill); }
+.tools svg.lucide { width: 18px; height: 18px; }
+.found .bubble { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+/* A quote is a small bubble in its writer's color. On a bubble of that same color it is only shaded. */
+.quote, button.quote:hover:not(:disabled) { background: var(--them); color: var(--black); }
+.quote { display: flex; flex-direction: column; gap: 0; align-items: stretch; justify-content: center; text-align: left; white-space: normal; font-weight: 400; border: 0; height: auto; min-height: 0; min-width: 0; padding: 6px 12px; border-radius: 0 14px 14px 14px; font-size: 13px; line-height: 18px; }
+.quote b, .quote q { overflow: hidden; text-overflow: ellipsis; }
+.quote b { white-space: nowrap; }
+.quote q { quotes: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.quote.by-me, button.quote.by-me:hover:not(:disabled) { background: var(--ink); color: var(--on-ink); border-radius: 14px 14px 0 14px; }
+.quote.by-ai, button.quote.by-ai:hover:not(:disabled) { background: var(--ai); }
+.bubble .quote { width: calc(100% - 16px); margin: 8px 8px 0; }
+.quote.gone, .in.by-person .quote.by-them, .in.by-person .quote.by-them:hover:not(:disabled), .out.by-person .quote.by-me, .out.by-person .quote.by-me:hover:not(:disabled), .by-ai .quote.by-ai, .by-ai .quote.by-ai:hover:not(:disabled) { background: rgb(128 128 128 / 0.28); color: inherit; }
+.replying { display: flex; align-items: center; gap: 8px; }
+.replying .quote { flex: 1; }
+.replying .quote q { -webkit-line-clamp: 1; }
+
+/* A reaction is a tiny bubble from whoever reacted, on the edge of the message. */
+.reactions { display: flex; flex-wrap: wrap; gap: 2px; margin-top: -12px; padding: 0 12px; position: relative; }
+.out .reactions { justify-content: flex-end; }
+.reactions button { --h: 30px; min-width: 30px; padding: 0; font-size: 15px; line-height: 1; border: 2px solid var(--bg); }
+.reactions .by-them, .reactions .by-them:hover:not(:disabled) { background: var(--them); border-radius: var(--theirs); }
+.reactions .by-me, .reactions .by-me:hover:not(:disabled) { background: var(--ink); border-radius: var(--mine); }
+
+.emoji { position: fixed; z-index: 5; background: var(--bg); border: 1px solid var(--edge); border-radius: 20px; padding: 8px; width: 306px; }
+.emoji > div { display: grid; grid-template-columns: repeat(8, 1fr); }
+.emoji button { --h: 36px; width: 36px; padding: 0; border: 0; font-size: 20px; line-height: 1; }
+.emoji [aria-pressed="true"], .emoji [aria-pressed="true"]:hover { background: var(--ink); }
+.emoji small { display: block; padding: 8px; }
 .picture { display: block; width: 100%; height: auto; min-height: 0; padding: 0; border: 0; border-radius: 0; overflow: hidden; background: var(--fill); }
 .picture:active:not(:disabled) { transform: none; }
 .picture:focus-visible { outline-offset: -4px; }
@@ -275,7 +311,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.6); }
 
 @media (max-width: 760px) {
   .app { grid-template-columns: 216px minmax(0, 1fr); }
-  .msg { max-width: 88%; }
+  .msg { max-width: calc(100% - 80px); }
   .request .row { flex-direction: column; align-items: stretch; }
   .request button { flex: none; }
   .setup { grid-template-columns: minmax(0, 1fr) 376px; }

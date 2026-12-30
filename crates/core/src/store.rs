@@ -75,6 +75,8 @@ pub struct Friend {
     pub mute_ai: bool,
     /// This friend does not want messages from our AIs.
     pub ai_muted_by_them: bool,
+    /// Their app understands reactions. None until they have connected to a version of ours that asks.
+    pub reacts: Option<bool>,
 }
 
 impl Friend {
@@ -112,6 +114,17 @@ pub struct Body {
     pub ai: Option<AiLabel>,
     /// Which of the receiver's AIs it answers.
     pub to_ai: Option<AiLabel>,
+    /// The message it replies to, by id. Its words are always looked up in our own history, so nobody can
+    /// quote something that was never said.
+    pub reply_to: Option<String>,
+}
+
+/// Everything one person put on one message. A change replaces the whole set, and the higher `rev` wins.
+#[derive(Clone, Debug)]
+pub struct Reaction {
+    pub msg: String,
+    pub rev: i64,
+    pub emoji: Vec<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -176,7 +189,10 @@ impl Store {
                 state TEXT NOT NULL, v BLOB NOT NULL, PRIMARY KEY(peer, id));
              CREATE INDEX IF NOT EXISTS messages_ts ON messages(peer, ts);
              CREATE INDEX IF NOT EXISTS messages_state ON messages(peer, state);
-             CREATE TABLE IF NOT EXISTS images(peer TEXT, id TEXT, v BLOB NOT NULL, PRIMARY KEY(peer, id));",
+             CREATE TABLE IF NOT EXISTS images(peer TEXT, id TEXT, v BLOB NOT NULL, PRIMARY KEY(peer, id));
+             CREATE TABLE IF NOT EXISTS reactions(
+                peer TEXT NOT NULL, msg TEXT NOT NULL, mine INTEGER NOT NULL, rev INTEGER NOT NULL,
+                sent INTEGER NOT NULL, v BLOB NOT NULL, PRIMARY KEY(peer, msg, mine));",
         )?;
         Ok(Self { db, key })
     }
@@ -219,7 +235,7 @@ impl Store {
         Ok(())
     }
     pub fn delete_friend(&self, id: &str) -> Result<()> {
-        for t in ["DELETE FROM friends WHERE id=?", "DELETE FROM messages WHERE peer=?", "DELETE FROM images WHERE peer=?"] {
+        for t in ["DELETE FROM friends WHERE id=?", "DELETE FROM messages WHERE peer=?", "DELETE FROM images WHERE peer=?", "DELETE FROM reactions WHERE peer=?"] {
             self.db.execute(t, [id])?;
         }
         Ok(())
@@ -308,6 +324,40 @@ impl Store {
             .query_row("SELECT v FROM images WHERE peer=? AND id=?", params![peer, id], |r| r.get(0))
             .optional()?;
         v.map(|v| crypto::open(&self.key, &format!("img/{peer}/{id}"), &v)).transpose()
+    }
+
+    /// Saves a set of reactions unless a newer one is already here. An empty set stays, so an old one cannot return.
+    pub fn set_reaction(&self, peer: &str, mine: bool, r: &Reaction) -> Result<bool> {
+        let v = self.seal(&format!("react/{peer}/{}/{mine}", r.msg), &r.emoji)?;
+        Ok(self.db.execute(
+            "INSERT INTO reactions VALUES(?,?,?,?,0,?) ON CONFLICT(peer, msg, mine)
+             DO UPDATE SET rev=excluded.rev, sent=0, v=excluded.v WHERE excluded.rev > rev",
+            params![peer, r.msg, mine, r.rev, v],
+        )? == 1)
+    }
+    pub fn reaction(&self, peer: &str, msg: &str, mine: bool) -> Result<Option<Reaction>> {
+        let row: Option<(i64, Vec<u8>)> = self
+            .db
+            .prepare_cached("SELECT rev, v FROM reactions WHERE peer=? AND msg=? AND mine=?")?
+            .query_row(params![peer, msg, mine], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        row.map(|(rev, v)| {
+            Ok(Reaction { msg: msg.into(), rev, emoji: self.unseal(&format!("react/{peer}/{msg}/{mine}"), &v)? })
+        })
+        .transpose()
+    }
+    /// Our reactions this friend does not have yet. One on a message still on its way waits for that message.
+    pub fn unsent_reactions(&self, peer: &str) -> Result<Vec<Reaction>> {
+        let mut q = self.db.prepare_cached(
+            "SELECT r.msg FROM reactions r JOIN messages m ON m.peer=r.peer AND m.id=r.msg
+             WHERE r.peer=? AND r.mine=1 AND r.sent=0 AND m.state<>'waiting' ORDER BY r.rev",
+        )?;
+        let ids: Vec<String> = q.query_map([peer], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        Ok(ids.iter().map(|id| self.reaction(peer, id, true)).collect::<Result<Vec<_>>>()?.into_iter().flatten().collect())
+    }
+    pub fn reaction_sent(&self, peer: &str, msg: &str, rev: i64) -> Result<()> {
+        self.db.execute("UPDATE reactions SET sent=1 WHERE peer=? AND msg=? AND mine=1 AND rev=?", params![peer, msg, rev])?;
+        Ok(())
     }
 
     /// A consistent copy of the database file. Its contents stay encrypted.

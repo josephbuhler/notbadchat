@@ -11,10 +11,17 @@ export interface Message {
   peer: string; id: string; ts: number; out: boolean;
   state: "approval" | "waiting" | "delivered" | "unread" | "read";
   author: "person" | "ai" | "note"; text: string; image: ImageInfo | null; ai: AiLabel | null; to_ai: AiLabel | null;
+  /** The id of the message this replies to. */
+  reply_to: string | null;
+  /** Only in an open chat: that message, or null when it is not on this computer. */
+  reply?: Message | null;
+  reactions?: { mine: string[]; theirs: string[] };
 }
 export interface Friend extends Profile {
   id: string; state: "pending_out" | "pending_in" | "friend" | "blocked";
   ais: Record<string, { send: AiSend; read: boolean }>; mute_ai: boolean; ai_muted_by_them: boolean;
+  /** False when their app is too old for replies and reactions. Null until they have connected. */
+  reacts: boolean | null;
   online: boolean; direct: boolean | null; unread: number; waiting: number; approval: string | null; last: Message | null;
 }
 export type AppEvent =
