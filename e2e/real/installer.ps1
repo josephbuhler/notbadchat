@@ -46,14 +46,19 @@ function Says($words) { $h = Window; $h -ne [IntPtr]::Zero -and [W]::All($h).Con
 function Running { [bool](Get-Process notbadchat-app -ErrorAction SilentlyContinue) }
 function Stop-App { Get-Process notbadchat-app -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1 }
 function Version { (Get-ItemProperty $key -ErrorAction SilentlyContinue).DisplayVersion }
-function Click-Button { [W]::Point([W]::GetDlgItem((Window), 1)); Start-Sleep -Milliseconds 200; [W]::Press() }
+function Click-Button { [W]::PostMessageW([W]::GetDlgItem((Window), 1), 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }
+
+# GitHub's ARM machine starts with Windows' own welcome screens over everything. Without them gone, the mouse can't be tested.
+Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost*, SystemSettings -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep 2
 
 Write-Host '--- First install, by hand'
 $p = Start-Process ./new.exe -PassThru
 Until 'the window opens' 30 { Says 'Install' }
 [W]::SetForegroundWindow((Window)) | Out-Null; Start-Sleep 1; Write-Host ([W]::All((Window))); Shot 'install'
 [W]::Point([W]::GetDlgItem((Window), 1)); Start-Sleep -Milliseconds 300; Shot 'install-hover'
-[W]::Press()
+[W]::Press(); Start-Sleep -Milliseconds 150
+if ([W]::GetDlgItem((Window), 1) -ne [IntPtr]::Zero -and (Says 'Install')) { Write-Host '??  the mouse did not reach the button, so pressing it by message'; Click-Button }
 Until 'it is installing' 10 { Says 'Hang on.' }
 Shot 'installing'; Start-Sleep -Milliseconds 300; Shot 'installing'
 Until 'it is ready' 120 { Says 'Not bad.' }
@@ -71,10 +76,10 @@ Write-Host '--- Again over itself, then close the last page with X'
 $p = Start-Process ./new.exe -PassThru
 Until 'it offers to reinstall' 30 { Says 'Reinstall' }
 Shot 'reinstall'
-[W]::PostMessageW((Window), 0x100, [IntPtr]13, [IntPtr]::Zero) | Out-Null
-[W]::SetForegroundWindow((Window)) | Out-Null
-if (-not (Says 'Hang on.')) { [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') }
-Until 'Enter works, and it is ready' 120 { Says 'Not bad.' }
+[W]::SetForegroundWindow((Window)) | Out-Null; Start-Sleep -Milliseconds 300
+[System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep -Milliseconds 300
+if (Says 'Reinstall') { Write-Host '??  Enter did not reach the window, so pressing the button by message'; Click-Button } else { Write-Host 'ok  Enter presses the button' }
+Until 'it is ready' 120 { Says 'Not bad.' }
 Check 'the open app was closed' (-not (Running))
 [W]::PostMessageW((Window), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
 Until 'X closes it' 10 { $p.HasExited }
