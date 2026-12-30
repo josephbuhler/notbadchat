@@ -16,7 +16,10 @@
       Invoke-WebRequest $url -OutFile "$tmp\tool.zip" -UseBasicParsing
       if ((Get-FileHash "$tmp\tool.zip" -Algorithm SHA256).Hash -ne $sum) { throw 'The download is not the expected file. Nothing was made.' }
       Expand-Archive "$tmp\tool.zip" $tmp
-      & (Get-ChildItem $tmp -Recurse -Filter cargo-tauri.exe).FullName tauri signer generate --ci -w $key | Out-Null
+      # It prints a note about passwords as an error, which must not stop this script.
+      $ErrorActionPreference = 'Continue'
+      & (Get-ChildItem $tmp -Recurse -Filter cargo-tauri.exe).FullName tauri signer generate --ci -w $key 2>$null | Out-Null
+      $ErrorActionPreference = 'Stop'
       if (-not (Test-Path $key)) { throw 'The key could not be made.' }
     } finally { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
   }

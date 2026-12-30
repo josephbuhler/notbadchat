@@ -107,6 +107,7 @@ input::-webkit-search-cancel-button { filter: grayscale(1); }
 .top { height: var(--top); flex: none; display: flex; align-items: center; gap: 8px; }
 aside { display: flex; flex-direction: column; background: var(--side); padding: 0 16px 16px; min-height: 0; position: relative; }
 aside .top { justify-content: space-between; }
+aside .update { margin-bottom: 8px; }
 nav { flex: 1; overflow-y: auto; margin: 8px -8px; padding-bottom: 8px; display: flex; flex-direction: column; gap: 4px; }
 .person { height: 56px; border: 0; border-radius: 0 28px 28px 28px; padding: 0 16px 0 8px; justify-content: flex-start; text-align: left; font-weight: 400; flex: none; width: 100%; }
 .person span:not(.avatar) { flex: 1; min-width: 0; display: flex; flex-direction: column; }
