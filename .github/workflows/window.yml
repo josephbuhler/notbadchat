@@ -1,5 +1,6 @@
 name: Window
 # The app's own title bar on real machines: drag, resize, double-click, the three buttons, snap layouts.
+# Then the call popup, while another window is in front.
 on:
   workflow_dispatch:
 permissions:
@@ -51,3 +52,19 @@ jobs:
           check 'double-click fills the screen' "$([ "$b" != "$a" ] && echo y)" "$a to $b"
           pkill -f notbadchat-app || true
           exit $failed
+      - run: cargo build -p notbadchat-devhost
+      - name: Get a call
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $s = 'pwsh -NoProfile -File e2e/real/screen.ps1'
+          node e2e/real/popup.mjs target/debug/notbadchat-app.exe "$s cover" "$s click" "$s shot"
+      - name: Get a call
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          s=e2e/real/screen.sh
+          node e2e/real/popup.mjs target/debug/bundle/macos/NotBadChat.app/Contents/MacOS/notbadchat-app "open -a Calculator" "$s click" "$s shot"

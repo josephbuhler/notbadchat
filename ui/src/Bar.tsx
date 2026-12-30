@@ -18,7 +18,7 @@ const act = (f: (w: ReturnType<typeof getCurrentWindow>) => Promise<void>) => ()
 export function Bar() {
   const [big, setBig] = useState(false);
   const [hover, setHover] = useState(false);
-  const c = useCall();
+  const now = useCall(), c = now?.phase === "ringing" ? null : now;
   useEffect(() => {
     if (!isTauri() || !buttons) return;
     const w = getCurrentWindow();

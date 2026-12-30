@@ -1,7 +1,7 @@
-import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff, X } from "lucide-react";
+import { Mic, MicOff, PhoneOff, Video, VideoOff, X } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { Friend, Profile } from "./api";
-import { acceptCall, endCall, toggle, useCall } from "./call";
+import { endCall, toggle, useCall } from "./call";
 import { colorOf } from "./color";
 import { Avatar } from "./parts";
 
@@ -52,10 +52,10 @@ function Voice({ s, children }: { s: MediaStream | null; children: React.ReactNo
 export function CallScreen({ friends, me }: { friends: Friend[]; me: Profile }) {
   const c = useCall();
   const [ratio, setRatio] = useState(16 / 9);
-  if (!c) return null;
+  if (!c || c.phase === "ringing") return null;
   const f = friends.find((x) => x.id === c.peer) ?? { id: c.peer, name: "Friend", avatar: "" };
   const kind = c.video ? "video" : "voice";
-  const words = { calling: "Calling", ringing: `Incoming ${kind} call`, connecting: "Connecting", live: "", ended: c.notice }[c.phase];
+  const words = { calling: "Calling", connecting: "Connecting", live: "", ended: c.notice }[c.phase];
   const live = c.phase === "live";
   const showVideo = c.video && live && !!c.remote?.getVideoTracks().length;
   const seesMe = c.hasCamera && c.phase !== "ended" && !c.cameraOff;
@@ -78,12 +78,7 @@ export function CallScreen({ friends, me }: { friends: Friend[]; me: Profile }) 
         {showVideo && seesMe && <Stream s={c.local} mine />}
       </div>
       <div className="controls">
-        {c.phase === "ringing" ? (
-          <>
-            <button className="main" autoFocus onClick={() => void acceptCall()}>{c.video ? <Video /> : <Phone />}Answer</button>
-            <button className="danger" onClick={endCall}><PhoneOff />Decline</button>
-          </>
-        ) : c.phase === "ended" ? (
+        {c.phase === "ended" ? (
           <button onClick={endCall}><X />Close</button>
         ) : (
           <>

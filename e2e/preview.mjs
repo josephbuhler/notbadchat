@@ -121,7 +121,7 @@ try {
   await a.getByRole("radiogroup", { name: "Claude and Maya" }).getByRole("radio", { name: "Ask me first" }).click();
   await a.getByRole("radio", { name: "Ask me first", checked: true }).waitFor();
   const { key } = (await joe.api("ais"))[0];
-  await a.setViewportSize({ width: 1040, height: 1120 });
+  await a.setViewportSize({ width: 1040, height: 1210 });
   await shot(a, "settings");
   await button(a, "Add an AI").click();
   await a.getByLabel("Name of the AI").fill("Codex");
@@ -175,6 +175,14 @@ try {
   await button(b, "Answer").waitFor();
   await shot(a, "calling");
   await shot(b, "incoming-call");
+  // The small window that opens in the corner of the screen when the app is not in front.
+  const pop = await b.context().newPage();
+  await pop.setViewportSize({ width: 344, height: 144 });
+  await pop.goto(`${maya.url}/?ringing=${m.theirs}&video=true`);
+  await pop.locator(".ringing").waitFor();
+  await pop.waitForTimeout(600);
+  await pop.screenshot({ path: join(out, "call-popup.png"), omitBackground: true });
+  await pop.close();
   await button(b, "Answer").click();
   for (const x of [a, b]) await x.waitForFunction(() => { const v = document.querySelector("video.theirs"); return v?.videoWidth > 0 && v.currentTime > 1; });
   await a.waitForTimeout(2500);
@@ -190,7 +198,7 @@ try {
   await a.locator(".call").waitFor({ state: "detached" });
   await button(a, "Settings").click();
   await a.getByRole("radio", { name: "Dark", exact: true }).click();
-  await a.setViewportSize({ width: 1040, height: 1040 });
+  await a.setViewportSize({ width: 1040, height: 1210 });
   await shot(a, "settings-dark");
   await a.setViewportSize({ width: 1040, height: 700 });
   await button(a, "Close").click();

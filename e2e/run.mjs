@@ -84,6 +84,13 @@ try {
   assert.equal((await theme(a))[0], "dark");
   await a.getByRole("radio", { name: "Same as computer" }).click();
   assert.deepEqual(await theme(a), ["light", "rgb(255, 255, 255)"]);
+  const sounds = a.getByLabel("Play sounds for calls and messages");
+  assert.ok(await sounds.isChecked());
+  await sounds.uncheck();
+  await a.reload();
+  await button(a, "Settings").click();
+  assert.equal(await sounds.isChecked(), false);
+  await sounds.check();
   await a.emulateMedia({ colorScheme: "dark" });
   await a.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   await a.emulateMedia({ colorScheme: "light" });
@@ -137,7 +144,11 @@ try {
   await button(a, "Video").click();
   await button(b, "Answer").waitFor();
   assert.equal(await button(b, "Restart to update").count(), 0, "no update may interrupt a call");
+  // The call rings in the corner, and what they were typing stays in reach.
+  await b.getByLabel("Message Joe").fill("One sec");
+  assert.equal(await b.getByLabel("Message Joe").inputValue(), "One sec");
   await b.screenshot({ path: join(shots, "9-ringing.png") });
+  await b.getByLabel("Message Joe").fill("");
   await button(b, "Answer").click();
   await Promise.all([playing(a), playing(b)]);
   await a.waitForTimeout(1200);
@@ -149,7 +160,9 @@ try {
 
   await b.locator(".call").waitFor({ state: "detached" });
   await button(b, "Voice").click();
+  await a.locator(".ringing", { hasText: "Maya" }).getByText("Incoming voice call").waitFor();
   await button(a, "Decline").click();
+  await a.locator(".ringing").waitFor({ state: "detached" });
   await b.getByText("Call declined").waitFor();
   await b.locator(".call").waitFor({ state: "detached" });
 

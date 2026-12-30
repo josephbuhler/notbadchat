@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { call, errorText, type AppEvent } from "./api";
+import { call, errorText, tellCall, type AppEvent } from "./api";
 
 type Phase = "calling" | "ringing" | "connecting" | "live" | "ended";
 export interface CallView {
@@ -19,7 +19,6 @@ let view: CallView | null = null;
 let pc: RTCPeerConnection | null = null;
 let offer: { sdp: string } | null = null;
 let timer = 0;
-let stopRing = () => {};
 const subs = new Set<() => void>();
 
 function set(v: Partial<CallView> | null) {
@@ -32,29 +31,11 @@ const signal = (kind: string, data: object = {}, to = view!) => call("signal", {
 const kindName = (v: CallView) => (v.video ? "video call" : "voice call");
 const note = (v: CallView, text: string) => void call("note", { id: v.peer, text }).catch(() => {});
 
-function ring() {
-  try {
-    const a = new AudioContext();
-    const beep = () => {
-      for (const at of [0, 0.35]) {
-        const o = a.createOscillator(), g = a.createGain();
-        o.frequency.value = 520;
-        g.gain.setValueAtTime(0, a.currentTime + at);
-        g.gain.linearRampToValueAtTime(0.12, a.currentTime + at + 0.03);
-        g.gain.linearRampToValueAtTime(0, a.currentTime + at + 0.25);
-        o.connect(g).connect(a.destination);
-        o.start(a.currentTime + at);
-        o.stop(a.currentTime + at + 0.3);
-      }
-    };
-    beep();
-    const t = setInterval(beep, 2500);
-    stopRing = () => { clearInterval(t); void a.close(); stopRing = () => {}; };
-  } catch { /* A silent ring is still shown on screen. */ }
-}
+/** Rings, and stops ringing. The app does it and not the page, so it also works while the window is hidden. */
+const tell = (state: "in" | "out" | "on" | "off") => { if (view) tellCall(state, view); };
 
 function clean() {
-  stopRing();
+  tell("off");
   clearTimeout(timer);
   if (pc) { pc.onconnectionstatechange = null; pc.ontrack = null; pc.close(); pc = null; }
   view?.local?.getTracks().forEach((t) => t.stop());
@@ -163,6 +144,7 @@ export async function startCall(peer: string, video: boolean) {
   const id = crypto.randomUUID();
   set(null);
   view = blank(peer, id, video, "calling");
+  tell("on");
   set({});
   try {
     const local = await media(video);
@@ -174,7 +156,8 @@ export async function startCall(peer: string, video: boolean) {
     const sdp = await gathered(p);
     if (!isNow(id, "calling")) return;
     await signal("offer", { sdp, video });
-    ring();
+    if (!isNow(id, "calling")) return;
+    tell("out");
     timer = window.setTimeout(() => {
       if (view?.id !== id) return;
       void signal("end", { reason: "missed" }).catch(() => {});
@@ -188,7 +171,7 @@ export async function startCall(peer: string, video: boolean) {
 export async function acceptCall() {
   if (view?.phase !== "ringing" || !offer) return;
   const { id, video } = view, { sdp } = offer;
-  stopRing();
+  tell("on");
   set({ phase: "connecting" });
   connectBy(id);
   try {
@@ -242,7 +225,7 @@ export async function onSignal(e: Extract<AppEvent, { type: "signal" }>) {
     // An open dialog would cover the call.
     document.querySelectorAll<HTMLDialogElement>("dialog[open]").forEach((d) => d.close());
     set({});
-    ring();
+    tell("in");
     timer = window.setTimeout(() => {
       if (view?.id === e.call && view.phase === "ringing") finish("", `Missed ${kindName(view)}`);
     }, RING_FOR + 5000);
@@ -250,7 +233,7 @@ export async function onSignal(e: Extract<AppEvent, { type: "signal" }>) {
   }
   if (!view || view.id !== e.call || view.peer !== e.peer) return;
   if (e.kind === "answer" && view.phase === "calling" && pc) {
-    stopRing();
+    tell("on");
     set({ phase: "connecting" });
     connectBy(e.call);
     try { await pc.setRemoteDescription({ type: "answer", sdp: String(e.data?.sdp) }); await addTunnel(pc, e.peer, e.call); } catch { noPath(); }

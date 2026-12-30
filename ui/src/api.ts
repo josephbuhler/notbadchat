@@ -45,6 +45,19 @@ export function onEvent(f: (e: AppEvent) => void): () => void {
   return () => s.close();
 }
 
+/** Tells the app what the call is doing, for its sounds and the popup. See src-tauri/src/ring.rs. */
+export const tellCall = (state: "in" | "out" | "on" | "off", { id, peer, video }: { id: string; peer: string; video: boolean }) => {
+  if (isTauri()) void invoke("call_state", { state, id, peer, video }).catch(() => {});
+};
+export const setAppSounds = (on: boolean) => { if (isTauri()) void invoke("set_sounds", { on }).catch(() => {}); };
+export const popupReady = () => { if (isTauri()) void invoke("popup_ready"); };
+export const popupChoice = (answer: boolean) => { if (isTauri()) void invoke("popup_choice", { answer }); };
+export function onCallChoice(f: (answer: boolean) => void): () => void {
+  if (!isTauri()) return () => {};
+  const un = listen<boolean>("call-choice", (e) => f(e.payload));
+  return () => void un.then((u) => u());
+}
+
 export const cliPath = (): Promise<string> => (isTauri() ? invoke<string>("cli_path") : Promise.resolve("notbadchat"));
 
 /** This version, and the new one that is downloaded and waiting, if any. */

@@ -1,9 +1,10 @@
-import { Archive, Ban, Check, Copy, Download, Link, Monitor, Moon, Palette, Plus, RefreshCw, Sun, Trash2, User, UserMinus, X, type LucideIcon } from "lucide-react";
+import { Archive, Ban, Check, Copy, Download, Link, Monitor, Moon, Palette, Plus, RefreshCw, Sun, Trash2, User, UserMinus, Volume2, X, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { call, cliPath, errorText, type Ai, type Friend, type Profile } from "./api";
 import { aiColor } from "./color";
 import { Avatar, AiChoice, AiIcon, Dialog, Fail, Title } from "./parts";
 import { setMode, useMode, type Mode } from "./theme";
+import { setSounds, useSounds } from "./sounds";
 import { ProfileForm } from "./Setup";
 import { Updates } from "./Update";
 
@@ -184,6 +185,16 @@ function Look() {
   );
 }
 
+function Sounds() {
+  const on = useSounds();
+  return (
+    <section className="stack">
+      <Title icon={Volume2}>Sounds</Title>
+      <label className="check"><input type="checkbox" checked={on} onChange={(e) => setSounds(e.target.checked)} />Play sounds for calls and messages</label>
+    </section>
+  );
+}
+
 export function Settings({ me, friends, onClose, onSaved }: { me: Profile; friends: Friend[]; onClose: () => void; onSaved: () => void }) {
   const [pass, setPass] = useState("");
   const [saved, setSaved] = useState("");
@@ -200,6 +211,7 @@ export function Settings({ me, friends, onClose, onSaved }: { me: Profile; frien
         <ProfileForm start={me} button="Save" onSave={async (p) => { await call("update_profile", p); onSaved(); }} />
       </section>
       <Look />
+      <Sounds />
       <AiSettings friends={friends.filter((f) => f.state === "friend")} />
       <form className="stack" onSubmit={backup}>
         <Title icon={Archive}>Backup</Title>

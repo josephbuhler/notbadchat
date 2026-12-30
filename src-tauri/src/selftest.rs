@@ -25,7 +25,10 @@ pub fn run(w: &Webview, p: &PageLoadPayload<'_>) {
         "me": env::var("SELFTEST_NAME").unwrap_or_default(),
         "restart": env::var("SELFTEST_RESTART").is_ok(),
     });
-    let js = include_str!("../../e2e/real/selftest.js");
+    let js = match env::var("SELFTEST_POPUP") {
+        Ok(_) => include_str!("../../e2e/real/popup.js"),
+        Err(_) => include_str!("../../e2e/real/selftest.js"),
+    };
     let _ = w.eval(format!("window.selftestConfig = {config};\n{js}"));
 }
 

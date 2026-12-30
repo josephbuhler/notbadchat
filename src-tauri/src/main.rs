@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! The window around the core: commands, notifications, tray, and camera permission.
+mod ring;
 #[cfg(feature = "selftest")]
 mod selftest;
 #[cfg(windows)]
@@ -63,13 +64,12 @@ async fn forward(app: AppHandle, node: Node) {
             Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
             Err(_) => return,
         };
-        // An incoming call brings the window forward.
-        if ev["type"] == "signal" && ev["kind"] == "offer" {
-            show(&app);
-        }
-        let focused = app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false));
-        if !focused && let Some(text) = notice(&ev) {
-            let _ = app.notification().builder().title("NotBadChat").body(text).show();
+        ring::on_event(&app, &ev);
+        if let Some(text) = notice(&ev) {
+            ring::message(&app);
+            if !app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false)) {
+                let _ = app.notification().builder().title("NotBadChat").body(text).show();
+            }
         }
         let _ = app.emit("notbadchat", ev);
     }
@@ -109,6 +109,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(update::Ready::default())
+        .manage(ring::Ring::default())
         // Only NotBadChat's own page runs in this window, so calls do not need a second question.
         .on_permission_request(|_, kind| match kind {
             PermissionKind::Camera | PermissionKind::Microphone => PermissionResponse::Allow,
@@ -117,6 +118,10 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             api,
             cli_path,
+            ring::call_state,
+            ring::set_sounds,
+            ring::popup_ready,
+            ring::popup_choice,
             update::update_info,
             update::update_check,
             update::update_install,
@@ -127,7 +132,9 @@ fn main() {
         ])
         .on_page_load(|_w, _p| {
             #[cfg(feature = "selftest")]
-            selftest::run(_w, _p);
+            if _w.label() == "main" {
+                selftest::run(_w, _p);
+            }
         })
         .setup(|app| {
             let core = block_on(Node::open(Options { dir: default_dir(), local_only: false }));
@@ -143,6 +150,12 @@ fn main() {
             Ok(())
         })
         .on_window_event(|w, e| {
+            if w.label() != "main" {
+                return;
+            }
+            if matches!(e, WindowEvent::Focused(_)) {
+                ring::place(w.app_handle());
+            }
             #[cfg(windows)]
             if matches!(e, WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }) {
                 snap::place();

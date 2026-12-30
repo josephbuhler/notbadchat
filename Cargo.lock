@@ -3408,6 +3408,8 @@ version = "0.1.3"
 dependencies = [
  "notbadchat-core",
  "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
  "serde_json",
  "tauri",
  "tauri-build",

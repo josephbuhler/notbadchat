@@ -1,15 +1,17 @@
 import { Check, Search as SearchIcon, Settings as Gear, UserPlus, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { call, errorText, onEvent, type Friend, type Message, type Profile } from "./api";
+import { call, errorText, onEvent, onCallChoice, tellCall, type Friend, type Message, type Profile } from "./api";
 import { Bar } from "./Bar";
-import { onSignal } from "./call";
+import { acceptCall, endCall, onSignal } from "./call";
 import { CallScreen } from "./CallScreen";
 import { Chat } from "./Chat";
 import { assignColors, colorOf } from "./color";
 import { AddFriend, FriendInfo, Settings } from "./Dialogs";
 import { Avatar, Fail, IconButton } from "./parts";
+import { Popup, Ringing } from "./Ringing";
 import { Setup } from "./Setup";
+import { startSounds } from "./sounds";
 import { UpdateButton } from "./Update";
 import "./theme";
 import "@fontsource-variable/mona-sans/wdth.css";
@@ -63,9 +65,13 @@ function Main({ me, reload }: { me: Profile; reload: () => void }) {
       clearTimeout(t);
       t = window.setTimeout(load, 50);
     });
+    const choice = onCallChoice((yes) => (yes ? void acceptCall() : endCall()));
+    // From here on this page can answer a call.
+    startSounds();
+    tellCall("off", { id: "", peer: "", video: false });
     // Direct or relay can change quietly while two people stay connected.
     const slow = setInterval(load, 10_000);
-    return () => { un(); clearInterval(slow); clearTimeout(t); };
+    return () => { un(); choice(); clearInterval(slow); clearTimeout(t); };
   }, [load]);
   if (!friends) return null;
   const requests = friends.filter((f) => f.state === "pending_in");
@@ -110,6 +116,7 @@ function Main({ me, reload }: { me: Profile; reload: () => void }) {
       {dialog === "settings" && <Settings me={me} friends={friends} onClose={() => setDialog("")} onSaved={reload} />}
       {dialog === "info" && f && <FriendInfo f={f} onClose={() => setDialog("")} onGone={() => setDialog("")} />}
       <CallScreen friends={friends} me={me} />
+      <Ringing friends={friends} />
     </main>
   );
 }
@@ -124,4 +131,6 @@ function App() {
   return state.ready && state.me ? <Main me={state.me} reload={load} /> : <Setup onDone={load} />;
 }
 
-createRoot(document.getElementById("root")!).render(<><Bar /><App /></>);
+const at = new URLSearchParams(location.search), ringing = at.get("ringing");
+if (ringing) document.documentElement.classList.add("popup");
+createRoot(document.getElementById("root")!).render(ringing ? <Popup peer={ringing} video={at.get("video") === "true"} /> : <><Bar /><App /></>);
