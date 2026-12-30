@@ -26,8 +26,10 @@ for (const end = Date.now() + 200_000; !ended && Date.now() < end; await wait(20
     console.log(lines[done]);
     // A Mac asks if the friend may use the local network. Its Allow button is over an empty part of this page.
     if (mac && lines[done] === "PAGE privacy") { run("press 570 339"); await wait(1000); }
+    if (what === "PAGE") run("front");
     if (what === "PAGE") run(`shot settings-${rest[0]}`);
     if (what === "MENU") {
+      run("front");
       run(mac ? `click-in ${rest.slice(2).join(" ")}` : `click ${rest.slice(0, 2).join(" ")}`);
       await wait(1000);
       run("shot settings-menu");
