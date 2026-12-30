@@ -238,7 +238,28 @@ fn open(app: &AppHandle, c: &Call, rings: bool, n: u32) -> tauri::Result<Webview
     if let Some(args) = app.config().app.windows.first().and_then(|w| w.additional_browser_args.as_ref()) {
         b = b.additional_browser_args(args);
     }
-    b.build()
+    let w = b.build()?;
+    #[cfg(target_os = "macos")]
+    w.with_webview(show_own_address)?;
+    Ok(w)
+}
+
+/// The popup gets the picture of a call from the main window, inside this Mac. A page without a camera must
+/// hide its address behind a name on the local network, and that waits for a permission it does not need.
+#[cfg(target_os = "macos")]
+fn show_own_address(v: tauri::webview::PlatformWebview) {
+    use objc2::{msg_send, runtime::AnyObject, sel};
+    unsafe {
+        let view = v.inner() as *mut AnyObject;
+        let config: *mut AnyObject = msg_send![view, configuration];
+        let prefs: *mut AnyObject = msg_send![config, preferences];
+        let there: bool = msg_send![prefs, respondsToSelector: sel!(_setICECandidateFilteringEnabled:)];
+        if there {
+            let _: () = msg_send![prefs, _setICECandidateFilteringEnabled: false];
+        }
+        #[cfg(feature = "selftest")]
+        crate::selftest::selftest_log(format!("ADDRESS {there}"));
+    }
 }
 
 /// Sets the height. The first time, it also puts the popup in the corner. Later it stays where it was dragged.
@@ -348,20 +369,20 @@ mod speaker {
     }
 }
 
-/// On a thread of its own: a Mac can take minutes to start its speakers when something is wrong with them,
-/// and the app must not wait for that.
+/// With the Mac's own player, as a program of its own: a Mac can take minutes to start its speakers when
+/// something is wrong with them, and neither the app nor the sound of a call may wait for that.
 #[cfg(target_os = "macos")]
 mod speaker {
     use super::*;
-    use objc2::{AnyThread, rc::autoreleasepool};
-    use objc2_app_kit::NSSound;
-    use objc2_foundation::NSData;
     use std::{
+        env, fs,
+        process::{Child, Command},
         sync::{
             LazyLock,
             mpsc::{Receiver, RecvTimeoutError, Sender, channel},
         },
         thread,
+        time::Instant,
     };
 
     static TO: LazyLock<Sender<Option<Sound>>> = LazyLock::new(|| {
@@ -374,15 +395,19 @@ mod speaker {
         let _ = TO.send(s);
     }
 
+    fn start(s: Sound) -> std::io::Result<Child> {
+        let file = env::temp_dir().join(format!("notbadchat-sound-{}.wav", s as u8));
+        if fs::read(&file).ok().as_deref() != Some(s.wav()) {
+            fs::write(&file, s.wav())?;
+        }
+        Command::new("/usr/bin/afplay").arg(file).spawn()
+    }
+
     fn run(from: Receiver<Option<Sound>>) {
         let mut next = from.recv().ok();
-        while let Some(mut s) = next {
-            // Only the last wish counts, if several came while the speakers were starting.
-            while let Ok(later) = from.try_recv() {
-                s = later;
-            }
+        while let Some(s) = next {
             next = match s {
-                Some(s) => autoreleasepool(|_| sound(s, &from)),
+                Some(s) => sound(s, &from),
                 None => from.recv().ok(),
             };
         }
@@ -390,22 +415,28 @@ mod speaker {
 
     /// Plays until the next wish comes, and returns that.
     fn sound(s: Sound, from: &Receiver<Option<Sound>>) -> Option<Option<Sound>> {
-        let Some(sound) = NSSound::initWithData(NSSound::alloc(), &NSData::with_bytes(s.wav())) else {
-            return from.recv().ok();
-        };
-        let length = Duration::from_secs_f64(sound.duration());
-        let asked = std::time::Instant::now();
-        heard(Some(s), sound.play(), asked);
+        let asked = Instant::now();
+        let mut player = start(s);
+        heard(Some(s), player.is_ok(), asked);
         loop {
-            match from.recv_timeout(length) {
-                Err(RecvTimeoutError::Timeout) if s.repeats() => {
-                    sound.stop();
-                    sound.play();
-                }
-                Err(RecvTimeoutError::Timeout) => return from.recv().ok(),
+            let Ok(p) = &mut player else { return from.recv().ok() };
+            let got = from.recv_timeout(Duration::from_millis(50));
+            let ended = p.try_wait();
+            let over = !matches!(ended, Ok(None));
+            if over {
+                heard(Some(s), ended.is_ok_and(|e| e.is_some_and(|e| e.success())), asked);
+            }
+            match got {
+                Err(RecvTimeoutError::Timeout) if over && s.repeats() => player = start(s),
+                // A message sound is short. If it still plays now, the speakers are stuck.
+                Err(RecvTimeoutError::Timeout) if !over && (s.repeats() || asked.elapsed() < Duration::from_secs(5)) => {}
                 got => {
-                    sound.stop();
-                    return got.ok();
+                    let _ = p.kill();
+                    let _ = p.wait();
+                    return match got {
+                        Err(RecvTimeoutError::Timeout) => from.recv().ok(),
+                        got => got.ok(),
+                    };
                 }
             }
         }
