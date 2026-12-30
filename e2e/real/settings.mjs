@@ -34,8 +34,11 @@ for (const end = Date.now() + 200_000; !ended && Date.now() < end; await wait(20
       await wait(1000);
       run("shot settings-menu");
       run("key arrow-down");
-      await wait(300);
+      await wait(1000);
+      run("shot settings-menu-down");
       run("key return");
+      await wait(1000);
+      run("shot settings-menu-after");
     }
     if (what === "DONE" || what === "FAIL") ended = true;
   }
