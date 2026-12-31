@@ -86,18 +86,7 @@ jobs:
           # Installed apps see it only once every file is there.
           gh release upload "$VERSION" files/* latest.json --clobber
           gh release edit "$VERSION" --draft=false --latest
-      # Installed apps, however old, only ever ask for the newest latest.json, and that names only the newest files.
-      - name: Keep only the newest installers
-        run: |
-          # Not before the new version really reaches people.
-          for i in $(seq 30); do
-            curl -fsSL "https://github.com/$GH_REPO/releases/latest/download/latest.json" -o served.json && cmp -s served.json latest.json && break
-            [ "$i" -lt 30 ] || { echo "::error::The new version is not being served yet, so the older installers were kept"; exit 1; }
-            sleep 10
-          done
-          for url in $(jq -r '.platforms[].url' served.json); do curl -fsSLo /dev/null "$url"; done
-          gh api "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.draft == false and .tag_name != \"$VERSION\") | .tag_name as \$t | .assets[] | [.id, \$t, .name] | @tsv" > older
-          while IFS=$'\t' read -r id tag name; do
-            echo "Removing $name from $tag"
-            gh api -X DELETE "repos/$GH_REPO/releases/assets/$id" < /dev/null
-          done < older
+  old:
+    name: Keep only the newest installers
+    needs: release
+    uses: ./.github/workflows/old-installers.yml

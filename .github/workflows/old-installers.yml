@@ -1,0 +1,43 @@
+name: Old installers
+# Leaves only the newest version's files to download. Release does this by itself after publishing. Running it again is safe.
+# Installed apps, however old, only ever ask for the newest latest.json, and that names only the newest files.
+on:
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  clean:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          # GitHub refuses a request now and then.
+          again() { for n in 1 2 3 4 5; do "$@" && return; sleep $((n * 5)); done; return 1; }
+          read -r newest since < <(again gh api "repos/$GH_REPO/releases/latest" --jq '.tag_name + " " + .published_at')
+          [ -n "$since" ]
+          # Not before the newest version really reaches people.
+          for i in $(seq 30); do
+            curl -fsSL "https://github.com/$GH_REPO/releases/latest/download/latest.json" -o served.json && [ "v$(jq -r .version served.json)" = "$newest" ] && break
+            [ "$i" -lt 30 ] || { echo "::error::$newest is not being served yet, so the older installers were kept"; exit 1; }
+            sleep 10
+          done
+          jq -r '.platforms[].url' served.json > urls
+          while read -r url; do curl -fsSL --retry 5 --retry-all-errors -o /dev/null "$url"; done < urls
+          # Only what came out before it, so a newer release can never lose its files.
+          list() { gh api "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.draft == false and .published_at < \"$since\") | .tag_name as \$t | .assets[] | [.id, \$t, .name] | @tsv"; }
+          for i in 1 2 3 4 5; do
+            again list > older
+            [ -s older ] || { echo "Only $newest has files"; exit 0; }
+            while IFS=$'\t' read -r id tag name; do
+              echo "Removing $name from $tag"
+              gh api -X DELETE "repos/$GH_REPO/releases/assets/$id" < /dev/null || true
+              sleep 1
+            done < older
+            sleep 10
+          done
+          echo "::error::Some older installers are still there"; exit 1
