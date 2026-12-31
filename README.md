@@ -8,7 +8,7 @@
 
 ## Download
 
-The newest version is **0.1.6**. Get it from **[its release page](https://github.com/josephbuhler/notbadchat/releases/latest)**, under Assets. Only the newest installers are kept there, and [what changed in each version](https://github.com/josephbuhler/notbadchat/releases) stays.
+The newest version is **0.1.7**. Get it from **[its release page](https://github.com/josephbuhler/notbadchat/releases/latest)**, under Assets. Only the newest installers are kept there, and [what changed in each version](https://github.com/josephbuhler/notbadchat/releases) stays.
 
 | Your computer | File that ends in |
 | --- | --- |
@@ -29,12 +29,13 @@ You can also [build it yourself](#build-it).
 - **Voice and video calls** that go straight from one computer to the other, never through a server. A call rings with its own sound and pops up with **Answer** and **Decline**, and you can keep chatting during it.
 - **Your AIs can write to friends**, under their own name, and only to the friends you choose.
 - **Text and images**, with search across all your chats.
+- **Who is around:** a green dot for online, a red one for offline.
 - **Replies and emoji reactions** on any message.
 - **Friends who are offline** get your messages once both apps are open.
 - **No sign-up.** Type a name and an email, send a friend your invite link, and accept their request.
 - **Updates** that arrive by themselves. Press **Restart to update** when it suits you.
 - **Backups** you make yourself, locked with a password.
-- **Privacy you can check:** compare a safety number with a friend, and read **How it works** in Settings to see who can see what.
+- **Privacy you can check:** compare a safety number with a friend, and open **Privacy** in Settings to see who can see what.
 - **Light and dark**, following your computer.
 
 ![A call coming in while another chat is open](docs/call.png)
